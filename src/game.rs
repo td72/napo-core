@@ -1,0 +1,667 @@
+use crate::action::Action;
+use crate::bid::{Bid, Trump};
+use crate::card::Card;
+use crate::deck::deal;
+use crate::rules::Rules;
+use crate::score::settle;
+use crate::state::{CompletedTrick, Phase};
+use crate::trick::{self, PlayedCard};
+
+fn combinations<T: Copy>(pool: &[T], k: usize) -> Vec<Vec<T>> {
+    let mut out = Vec::new();
+    let n = pool.len();
+    if k > n {
+        return out;
+    }
+    let mut idx: Vec<usize> = (0..k).collect();
+    loop {
+        out.push(idx.iter().map(|&i| pool[i]).collect());
+        let mut i = k;
+        while i > 0 {
+            i -= 1;
+            if idx[i] != i + n - k {
+                idx[i] += 1;
+                for j in (i + 1)..k {
+                    idx[j] = idx[j - 1] + 1;
+                }
+                break;
+            }
+            if i == 0 {
+                return out;
+            }
+        }
+        if idx[0] > n - k {
+            return out;
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Game {
+    rules: Rules,
+    hands: Vec<Vec<Card>>,
+    widow: Vec<Card>,
+    discarded: Vec<Card>,
+    phase: Phase,
+    bid_history: Vec<(usize, Option<Bid>)>,
+    seed: u64,
+    deal_attempts: u32,
+}
+
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Observation {
+    pub player: usize,
+    pub num_players: usize,
+    pub hand: Vec<Card>,
+    pub bid_history: Vec<(usize, Option<Bid>)>,
+    pub current_bid: Option<(usize, Bid)>,
+    pub declarer: Option<usize>,
+    pub adjutant_card: Option<Card>,
+    pub adjutant_player: Option<usize>,
+    pub completed: Vec<CompletedTrick>,
+    pub current_trick: Vec<PlayedCard>,
+    pub trick_index: usize,
+    pub to_act: Option<usize>,
+    /// 場札（ウィドウ）。WidowExchange フェーズの declarer のみ閲覧可能。
+    pub visible_widow: Option<Vec<Card>>,
+    /// declarer が捨てた札のうち絵札のみ。場札交換以降、全プレイヤーに公開される。
+    /// この絵札は連合軍の獲得分として算入される。
+    pub revealed_face_discards: Vec<Card>,
+}
+
+impl Game {
+    pub fn new(rules: Rules, seed: u64) -> Self {
+        rules.validate().expect("invalid rules");
+        let mut g = Game {
+            rules,
+            hands: Vec::new(),
+            widow: Vec::new(),
+            discarded: Vec::new(),
+            phase: Phase::Bidding {
+                current_bid: None,
+                passed: Vec::new(),
+                next: 0,
+            },
+            bid_history: Vec::new(),
+            seed,
+            deal_attempts: 0,
+        };
+        g.deal_new_hand();
+        g
+    }
+
+    fn deal_new_hand(&mut self) {
+        let attempt_seed = self.seed.wrapping_add(self.deal_attempts as u64);
+        self.deal_attempts += 1;
+        let d = deal(
+            attempt_seed,
+            self.rules.num_players,
+            self.rules.hand_size,
+            self.rules.widow_size,
+        );
+        self.hands = d.hands;
+        self.widow = d.widow;
+        self.discarded.clear();
+        self.bid_history.clear();
+        self.phase = Phase::Bidding {
+            current_bid: None,
+            passed: vec![false; self.rules.num_players],
+            next: 0,
+        };
+    }
+
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    pub fn phase(&self) -> &Phase {
+        &self.phase
+    }
+
+    pub fn current_player(&self) -> Option<usize> {
+        match &self.phase {
+            Phase::Bidding { next, .. } => Some(*next),
+            Phase::DeclareAdjutant { declarer, .. } => Some(*declarer),
+            Phase::WidowExchange { declarer, .. } => Some(*declarer),
+            Phase::Playing { next, .. } => Some(*next),
+            Phase::Finished { .. } => None,
+        }
+    }
+
+    pub fn is_finished(&self) -> bool {
+        matches!(self.phase, Phase::Finished { .. })
+    }
+
+    pub fn scores(&self) -> Option<&[i32]> {
+        match &self.phase {
+            Phase::Finished { scores } => Some(scores),
+            _ => None,
+        }
+    }
+
+    pub fn legal_actions(&self) -> Vec<Action> {
+        match &self.phase {
+            Phase::Bidding {
+                current_bid,
+                passed,
+                next,
+            } => self.legal_bidding_actions(*next, current_bid.as_ref(), passed),
+            Phase::DeclareAdjutant { declarer, .. } => self.legal_adjutant_actions(*declarer),
+            Phase::WidowExchange { declarer, .. } => self.legal_widow_actions(*declarer),
+            Phase::Playing {
+                next,
+                current_trick,
+                bid,
+                ..
+            } => self.legal_play_actions(*next, current_trick, bid.trump),
+            Phase::Finished { .. } => Vec::new(),
+        }
+    }
+
+    fn legal_bidding_actions(
+        &self,
+        next: usize,
+        current_bid: Option<&(usize, Bid)>,
+        _passed: &[bool],
+    ) -> Vec<Action> {
+        let mut out = vec![Action::Pass];
+        for tricks in self.rules.min_declared_tricks..=self.rules.max_declared_tricks {
+            for trump in self.candidate_trumps() {
+                let b = Bid::new(tricks, trump);
+                if !b.is_legal(&self.rules) {
+                    continue;
+                }
+                if let Some((bidder, current)) = current_bid {
+                    if *bidder == next {
+                        // 自分が現在のビッダーなら上乗せのみ
+                        if !b.beats(*current, &self.rules) {
+                            continue;
+                        }
+                    } else if !b.beats(*current, &self.rules) {
+                        continue;
+                    }
+                }
+                out.push(Action::Bid(b));
+            }
+        }
+        out
+    }
+
+    fn candidate_trumps(&self) -> Vec<Trump> {
+        let mut v: Vec<Trump> = crate::card::Suit::ALL
+            .iter()
+            .map(|&s| Trump::Suit(s))
+            .collect();
+        if self.rules.allow_no_trump {
+            v.push(Trump::NoTrump);
+        }
+        v
+    }
+
+    fn legal_adjutant_actions(&self, _declarer: usize) -> Vec<Action> {
+        // 副官は52枚のうち任意のカードを指定可能
+        crate::deck::full_deck()
+            .into_iter()
+            .map(Action::DeclareAdjutant)
+            .collect()
+    }
+
+    fn legal_widow_actions(&self, declarer: usize) -> Vec<Action> {
+        // declarer の手札 + 場札 から widow_size 枚の組み合わせを列挙
+        let mut pool: Vec<Card> = self.hands[declarer].clone();
+        pool.extend(self.widow.iter().copied());
+        let k = self.rules.widow_size;
+        let mut out = Vec::new();
+        let combos = combinations(&pool, k);
+        for combo in combos {
+            out.push(Action::ExchangeWidow { discard: combo });
+        }
+        out
+    }
+
+    fn legal_play_actions(
+        &self,
+        next: usize,
+        current_trick: &[PlayedCard],
+        trump: Trump,
+    ) -> Vec<Action> {
+        let hand = &self.hands[next];
+        let playable: Vec<Card> = hand
+            .iter()
+            .copied()
+            .filter(|&c| self.is_playable(c, current_trick, trump, hand))
+            .collect();
+        playable.into_iter().map(Action::PlayCard).collect()
+    }
+
+    /// マスト・フォロー判定。リードがあれば、リードスート（seijack/urajack のリードは切り札スート）を持っているなら同スートを出す必要がある。
+    fn is_playable(
+        &self,
+        card: Card,
+        current_trick: &[PlayedCard],
+        trump: Trump,
+        hand: &[Card],
+    ) -> bool {
+        if current_trick.is_empty() {
+            return true;
+        }
+        let lead = trick::lead_suit(current_trick, trump, &self.rules);
+        if self.belongs_to_suit(card, lead, trump) {
+            return true;
+        }
+        // リードスートを持っていなければ何でも可
+        !hand.iter().any(|c| self.belongs_to_suit(*c, lead, trump))
+    }
+
+    /// `suit` のカードとして扱うか。トランプ採用時、裏ジャックは切り札スート扱い（自スート扱いではない）。
+    fn belongs_to_suit(&self, card: Card, suit: crate::card::Suit, trump: Trump) -> bool {
+        if self.rules.seijack_urajack
+            && let Some(ts) = trump.as_suit()
+        {
+            let fj = trick::urajack(trump);
+            if Some(card) == fj {
+                return suit == ts;
+            }
+            let sj = trick::seijack(trump);
+            if Some(card) == sj {
+                return suit == ts;
+            }
+        }
+        card.suit == suit
+    }
+
+    pub fn apply(&mut self, action: Action) -> Result<(), String> {
+        match self.phase.clone() {
+            Phase::Bidding {
+                current_bid,
+                mut passed,
+                next,
+            } => self.apply_bid(action, current_bid, &mut passed, next),
+            Phase::DeclareAdjutant { declarer, bid } => self.apply_adjutant(action, declarer, bid),
+            Phase::WidowExchange {
+                declarer,
+                bid,
+                adjutant_card,
+            } => self.apply_widow(action, declarer, bid, adjutant_card),
+            Phase::Playing {
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                next,
+                current_trick,
+                completed,
+            } => self.apply_play(
+                action,
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                next,
+                current_trick,
+                completed,
+            ),
+            Phase::Finished { .. } => Err("game finished".into()),
+        }
+    }
+
+    fn apply_bid(
+        &mut self,
+        action: Action,
+        current_bid: Option<(usize, Bid)>,
+        passed: &mut [bool],
+        next: usize,
+    ) -> Result<(), String> {
+        match action {
+            Action::Pass => {
+                passed[next] = true;
+                self.bid_history.push((next, None));
+                self.advance_bidding(current_bid, passed.to_vec(), next)
+            }
+            Action::Bid(b) => {
+                if !b.is_legal(&self.rules) {
+                    return Err(format!("illegal bid: {:?}", b));
+                }
+                if let Some((_, current)) = current_bid
+                    && !b.beats(current, &self.rules)
+                {
+                    return Err("bid must exceed current bid".into());
+                }
+                self.bid_history.push((next, Some(b)));
+                let new_bid = Some((next, b));
+                self.advance_bidding(new_bid, passed.to_vec(), next)
+            }
+            _ => Err("only Bid or Pass allowed in bidding".into()),
+        }
+    }
+
+    fn advance_bidding(
+        &mut self,
+        current_bid: Option<(usize, Bid)>,
+        passed: Vec<bool>,
+        last_actor: usize,
+    ) -> Result<(), String> {
+        let n = self.rules.num_players;
+        let active: Vec<usize> = (0..n).filter(|i| !passed[*i]).collect();
+
+        // 全員パス → 配り直し
+        if current_bid.is_none() && passed.iter().all(|&p| p) {
+            self.deal_new_hand();
+            return Ok(());
+        }
+
+        // 現在のビッダーだけが active なら確定
+        if let Some((bidder, bid)) = current_bid
+            && active.len() == 1
+            && active[0] == bidder
+        {
+            self.phase = Phase::DeclareAdjutant {
+                declarer: bidder,
+                bid,
+            };
+            return Ok(());
+        }
+
+        // 次のアクター（パス済みは飛ばす）
+        let mut nx = (last_actor + 1) % n;
+        while passed[nx] {
+            nx = (nx + 1) % n;
+        }
+        self.phase = Phase::Bidding {
+            current_bid,
+            passed,
+            next: nx,
+        };
+        Ok(())
+    }
+
+    fn apply_adjutant(&mut self, action: Action, declarer: usize, bid: Bid) -> Result<(), String> {
+        match action {
+            Action::DeclareAdjutant(card) => {
+                self.phase = Phase::WidowExchange {
+                    declarer,
+                    bid,
+                    adjutant_card: card,
+                };
+                Ok(())
+            }
+            _ => Err("only DeclareAdjutant allowed".into()),
+        }
+    }
+
+    fn apply_widow(
+        &mut self,
+        action: Action,
+        declarer: usize,
+        bid: Bid,
+        adjutant_card: Card,
+    ) -> Result<(), String> {
+        match action {
+            Action::ExchangeWidow { discard } => {
+                if discard.len() != self.rules.widow_size {
+                    return Err(format!(
+                        "must discard exactly {} cards",
+                        self.rules.widow_size
+                    ));
+                }
+                // 場札を手札に追加
+                let widow = std::mem::take(&mut self.widow);
+                self.hands[declarer].extend(widow);
+                // discard が手札にあるか確認
+                for c in &discard {
+                    if !self.hands[declarer].contains(c) {
+                        return Err(format!("declarer does not hold {}", c));
+                    }
+                }
+                // 重複指定の検出
+                let mut seen = discard.clone();
+                seen.sort_by_key(|c| (c.suit as u8, c.rank as u8));
+                seen.dedup();
+                if seen.len() != discard.len() {
+                    return Err("duplicate cards in discard".into());
+                }
+                // 手札から discard を取り除き、捨て札へ
+                for c in &discard {
+                    let pos = self.hands[declarer].iter().position(|x| x == c).unwrap();
+                    self.hands[declarer].remove(pos);
+                }
+                self.discarded = discard;
+
+                self.phase = Phase::Playing {
+                    declarer,
+                    bid,
+                    adjutant_card,
+                    adjutant_player: None,
+                    next: declarer,
+                    current_trick: Vec::new(),
+                    completed: Vec::new(),
+                };
+                Ok(())
+            }
+            _ => Err("only ExchangeWidow allowed".into()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_play(
+        &mut self,
+        action: Action,
+        declarer: usize,
+        bid: Bid,
+        adjutant_card: Card,
+        mut adjutant_player: Option<usize>,
+        next: usize,
+        mut current_trick: Vec<PlayedCard>,
+        mut completed: Vec<CompletedTrick>,
+    ) -> Result<(), String> {
+        let card = match action {
+            Action::PlayCard(c) => c,
+            _ => return Err("only PlayCard allowed".into()),
+        };
+        let hand = &self.hands[next];
+        if !hand.contains(&card) {
+            return Err(format!("player {} does not hold {}", next, card));
+        }
+        if !self.is_playable(card, &current_trick, bid.trump, hand) {
+            return Err("must follow lead suit".into());
+        }
+        let pos = self.hands[next].iter().position(|c| *c == card).unwrap();
+        self.hands[next].remove(pos);
+        current_trick.push(PlayedCard { player: next, card });
+        if card == adjutant_card && adjutant_player.is_none() {
+            adjutant_player = Some(next);
+        }
+
+        let n = self.rules.num_players;
+        if current_trick.len() == n {
+            // トリック完了
+            let trick_index = completed.len();
+            let winner = trick::winner(&current_trick, bid.trump, trick_index, &self.rules);
+            completed.push(CompletedTrick {
+                plays: current_trick,
+                winner,
+            });
+            if completed.len() == self.rules.hand_size {
+                // 全トリック終了 → スコアリング
+                self.finish(declarer, bid, adjutant_card, adjutant_player, completed);
+                return Ok(());
+            }
+            self.phase = Phase::Playing {
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                next: winner,
+                current_trick: Vec::new(),
+                completed,
+            };
+        } else {
+            self.phase = Phase::Playing {
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                next: (next + 1) % n,
+                current_trick,
+                completed,
+            };
+        }
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        declarer: usize,
+        bid: Bid,
+        _adjutant_card: Card,
+        adjutant_player: Option<usize>,
+        completed: Vec<CompletedTrick>,
+    ) {
+        let mut for_score = completed.clone();
+
+        // 捨て札の絵札は連合軍に算入する。ナポ側 (declarer + adjutant) ではない player を勝者とする
+        // 合成トリックを追加することで、face_cards_taken のロジックを変えずに反映できる。
+        let allied_face_cards: Vec<Card> = self
+            .discarded
+            .iter()
+            .filter(|c| c.is_face())
+            .copied()
+            .collect();
+        if !allied_face_cards.is_empty() {
+            let one_man = adjutant_player.is_none() || adjutant_player == Some(declarer);
+            let napo_side: Vec<usize> = if one_man {
+                vec![declarer]
+            } else {
+                vec![declarer, adjutant_player.unwrap()]
+            };
+            let allied_winner = (0..self.rules.num_players)
+                .find(|p| !napo_side.contains(p))
+                .expect("at least one allied player exists");
+            let plays: Vec<PlayedCard> = allied_face_cards
+                .iter()
+                .map(|c| PlayedCard {
+                    player: declarer,
+                    card: *c,
+                })
+                .collect();
+            for_score.push(CompletedTrick {
+                plays,
+                winner: allied_winner,
+            });
+        }
+
+        let scores = settle(
+            self.rules.num_players,
+            declarer,
+            adjutant_player,
+            bid,
+            &for_score,
+        );
+        self.phase = Phase::Finished { scores };
+    }
+
+    pub fn observation(&self, player: usize) -> Observation {
+        let (
+            current_bid,
+            declarer,
+            adjutant_card_for_player,
+            adjutant_player,
+            completed,
+            current_trick,
+            trick_index,
+        ) = match &self.phase {
+            Phase::Bidding { current_bid, .. } => {
+                (*current_bid, None, None, None, Vec::new(), Vec::new(), 0)
+            }
+            Phase::DeclareAdjutant { declarer, bid } => (
+                Some((*declarer, *bid)),
+                Some(*declarer),
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+                0,
+            ),
+            Phase::WidowExchange {
+                declarer,
+                bid,
+                adjutant_card,
+            } => {
+                let adj = if player == *declarer {
+                    Some(*adjutant_card)
+                } else {
+                    None
+                };
+                (
+                    Some((*declarer, *bid)),
+                    Some(*declarer),
+                    adj,
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    0,
+                )
+            }
+            Phase::Playing {
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                current_trick,
+                completed,
+                ..
+            } => {
+                let adj = if player == *declarer || adjutant_player.is_some() {
+                    Some(*adjutant_card)
+                } else {
+                    None
+                };
+                (
+                    Some((*declarer, *bid)),
+                    Some(*declarer),
+                    adj,
+                    *adjutant_player,
+                    completed.clone(),
+                    current_trick.clone(),
+                    completed.len(),
+                )
+            }
+            Phase::Finished { .. } => (None, None, None, None, Vec::new(), Vec::new(), 0),
+        };
+
+        let visible_widow = match &self.phase {
+            Phase::WidowExchange { declarer, .. } if player == *declarer => {
+                Some(self.widow.clone())
+            }
+            _ => None,
+        };
+
+        let revealed_face_discards: Vec<Card> = match &self.phase {
+            Phase::Playing { .. } | Phase::Finished { .. } => self
+                .discarded
+                .iter()
+                .copied()
+                .filter(|c| c.is_face())
+                .collect(),
+            _ => Vec::new(),
+        };
+
+        Observation {
+            player,
+            num_players: self.rules.num_players,
+            hand: self.hands.get(player).cloned().unwrap_or_default(),
+            bid_history: self.bid_history.clone(),
+            current_bid,
+            declarer,
+            adjutant_card: adjutant_card_for_player,
+            adjutant_player,
+            completed,
+            current_trick,
+            trick_index,
+            to_act: self.current_player(),
+            visible_widow,
+            revealed_face_discards,
+        }
+    }
+}
