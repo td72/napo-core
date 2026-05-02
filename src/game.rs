@@ -36,7 +36,13 @@ fn combinations<T: Copy>(pool: &[T], k: usize) -> Vec<Vec<T>> {
     }
 }
 
+/// ナポレオン1局のフル状態。`Game::new` で配り → ビッドから始まり、`apply` で進行する。
+///
+/// シード固定で完全に決定論的。`feature = "serde"` を有効にすると JSON 等での
+/// 永続化／復元が可能。`Game::action_log` で全履歴を取り出し、`Game::replay`
+/// で同一の局を再構築できる。
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Game {
     rules: Rules,
     hands: Vec<Vec<Card>>,
@@ -46,8 +52,16 @@ pub struct Game {
     bid_history: Vec<(usize, Option<Bid>)>,
     seed: u64,
     deal_attempts: u32,
+    /// 適用された全 Action の履歴（各エントリは (actor, action)）。
+    /// `Game::replay` で同一手順を再構築できるよう、apply のたびに追記される。
+    action_log: Vec<(usize, Action)>,
 }
 
+/// プレイヤー視点の局面ビュー。情報秘匿が必要な場で AI / UI に渡す対象。
+///
+/// 自分の手札・公開済み履歴・場の進行状況のみを含み、他プレイヤーの手札や
+/// declarer の捨て札（非絵札）は含まれない。場札（widow）は WidowExchange
+/// フェーズの declarer にのみ可視。
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Observation {
@@ -86,9 +100,29 @@ impl Game {
             bid_history: Vec::new(),
             seed,
             deal_attempts: 0,
+            action_log: Vec::new(),
         };
         g.deal_new_hand();
         g
+    }
+
+    /// 同一の (rules, seed, actions) からゲームを再構築する。決定論性のテストや
+    /// 試合のリプレイに使う。各 Action は呼び出し時点で legal でなければエラー。
+    pub fn replay(rules: Rules, seed: u64, actions: &[Action]) -> Result<Self, String> {
+        let mut game = Self::new(rules, seed);
+        for action in actions {
+            game.apply(action.clone())?;
+        }
+        Ok(game)
+    }
+
+    /// これまでに apply された Action の履歴 (actor, Action)。配り直しを跨いで保持される。
+    pub fn action_log(&self) -> &[(usize, Action)] {
+        &self.action_log
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
     }
 
     fn deal_new_hand(&mut self) {
@@ -111,14 +145,17 @@ impl Game {
         };
     }
 
+    /// 現在適用されているルール。
     pub fn rules(&self) -> &Rules {
         &self.rules
     }
 
+    /// 現在のフェーズ（ビッド中・プレイ中・終了済み 等）。
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
 
+    /// 現在行動すべきプレイヤー。終局時は `None`。
     pub fn current_player(&self) -> Option<usize> {
         match &self.phase {
             Phase::Bidding { next, .. } => Some(*next),
@@ -133,13 +170,15 @@ impl Game {
         matches!(self.phase, Phase::Finished { .. })
     }
 
+    /// 終局後のプレイヤー別スコア（ゼロサム）。終局前は `None`。
     pub fn scores(&self) -> Option<&[i32]> {
         match &self.phase {
-            Phase::Finished { scores } => Some(scores),
+            Phase::Finished { scores, .. } => Some(scores),
             _ => None,
         }
     }
 
+    /// 現在のフェーズで適法な Action 一覧。AI/UI はこの中から選んで `apply` に渡す。
     pub fn legal_actions(&self) -> Vec<Action> {
         match &self.phase {
             Phase::Bidding {
@@ -271,19 +310,26 @@ impl Game {
         card.suit == suit
     }
 
+    /// Action を1つ適用してフェーズを進める。
+    /// 不正手は `Err` を返す（成功時のみ `action_log` に追記）。
     pub fn apply(&mut self, action: Action) -> Result<(), String> {
-        match self.phase.clone() {
+        let actor = self
+            .current_player()
+            .ok_or_else(|| "game finished".to_string())?;
+        let result = match self.phase.clone() {
             Phase::Bidding {
                 current_bid,
                 mut passed,
                 next,
-            } => self.apply_bid(action, current_bid, &mut passed, next),
-            Phase::DeclareAdjutant { declarer, bid } => self.apply_adjutant(action, declarer, bid),
+            } => self.apply_bid(action.clone(), current_bid, &mut passed, next),
+            Phase::DeclareAdjutant { declarer, bid } => {
+                self.apply_adjutant(action.clone(), declarer, bid)
+            }
             Phase::WidowExchange {
                 declarer,
                 bid,
                 adjutant_card,
-            } => self.apply_widow(action, declarer, bid, adjutant_card),
+            } => self.apply_widow(action.clone(), declarer, bid, adjutant_card),
             Phase::Playing {
                 declarer,
                 bid,
@@ -293,7 +339,7 @@ impl Game {
                 current_trick,
                 completed,
             } => self.apply_play(
-                action,
+                action.clone(),
                 declarer,
                 bid,
                 adjutant_card,
@@ -303,7 +349,11 @@ impl Game {
                 completed,
             ),
             Phase::Finished { .. } => Err("game finished".into()),
+        };
+        if result.is_ok() {
+            self.action_log.push((actor, action));
         }
+        result
     }
 
     fn apply_bid(
@@ -514,7 +564,7 @@ impl Game {
         &mut self,
         declarer: usize,
         bid: Bid,
-        _adjutant_card: Card,
+        adjutant_card: Card,
         adjutant_player: Option<usize>,
         completed: Vec<CompletedTrick>,
     ) {
@@ -558,9 +608,17 @@ impl Game {
             bid,
             &for_score,
         );
-        self.phase = Phase::Finished { scores };
+        self.phase = Phase::Finished {
+            scores,
+            declarer,
+            bid,
+            adjutant_card,
+            adjutant_player,
+            tricks: completed,
+        };
     }
 
+    /// 指定プレイヤーから見える局面を返す（情報秘匿あり）。AI / クライアントに渡す対象。
     pub fn observation(&self, player: usize) -> Observation {
         let (
             current_bid,
