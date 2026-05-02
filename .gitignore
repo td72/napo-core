@@ -24,3 +24,7 @@ target
 # Added by cargo
 
 /target
+
+# mise local overrides (machine-specific config)
+mise.local.toml
+.mise.local.toml

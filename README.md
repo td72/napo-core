@@ -98,22 +98,36 @@ napo-core = { version = "0.1", features = ["serde"] }
 
 ## 開発
 
-```bash
-cargo test --all-features        # 全テスト実行
-cargo fmt --all -- --check       # フォーマットチェック
-cargo clippy --all-targets --all-features -- -D warnings  # lint
-cargo doc --no-deps --all-features --open  # API ドキュメント
-```
-
-### pre-commit
-
-`pre-commit` を使うと commit 前に自動で fmt / clippy が走る:
+ツール管理とタスクランナーは [mise](https://mise.jdx.dev) を使用する。
 
 ```bash
-pip install pre-commit
-pre-commit install
-pre-commit install --hook-type pre-push  # push 時に test も実行
+mise install        # rust / prek をインストール
+mise trust          # 初回のみ mise.toml を信頼
+mise tasks          # 利用可能なタスク一覧
 ```
+
+### よく使うタスク
+
+| コマンド | 内容 |
+|---|---|
+| `mise run test` | 全テスト実行（serde feature 含む） |
+| `mise run fmt` | rustfmt 適用 |
+| `mise run fmt:check` | フォーマット差分チェック |
+| `mise run clippy` | clippy（`-D warnings`） |
+| `mise run doc` / `doc:open` | rustdoc 生成 |
+| `mise run ci` | CI と同じ検査（fmt:check + clippy + test） |
+| `mise run hooks` | prek の commit / pre-push フックをインストール |
+
+### pre-commit フック (prek)
+
+[prek](https://github.com/j178/prek) は pre-commit 互換の Rust 実装。
+`mise install` で rust と一緒に入るので、フックを有効化するだけで commit 時に fmt / clippy、push 時に test が走る:
+
+```bash
+mise run hooks
+```
+
+`.pre-commit-config.yaml` は pre-commit と同形式で共有可能。
 
 ### CI
 
