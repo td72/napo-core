@@ -1,5 +1,6 @@
 use std::fmt;
 
+/// トランプの4スート。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Suit {
@@ -34,6 +35,7 @@ impl Suit {
     }
 }
 
+/// カードのランク。数値は強さ順（2 が最弱、A が最強）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
@@ -79,6 +81,9 @@ impl Rank {
     }
 }
 
+/// 1枚のカード（スート + ランク）。
+///
+/// `Card::mighty()` = ♠A、`Card::yoromeki()` = ♥Q が特殊カードのコンスト。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Card {

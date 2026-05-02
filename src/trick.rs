@@ -2,6 +2,7 @@ use crate::bid::Trump;
 use crate::card::{Card, Rank, Suit};
 use crate::rules::Rules;
 
+/// 1プレイの記録（誰がどのカードを出したか）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PlayedCard {

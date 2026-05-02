@@ -1,6 +1,7 @@
 use crate::card::Suit;
 use crate::rules::Rules;
 
+/// 切り札の選択。Suit のいずれか、またはノートランプ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Trump {
@@ -17,10 +18,16 @@ impl Trump {
     }
 }
 
+/// 宣言（ビッド）。「切り札 X で Y 枚以上取る」という主張。
+///
+/// 強さの比較は `tricks` を主軸とし、同枚数なら `trump` のスート強さでタイブレーク
+/// （[`Rules::suit_tiebreak_order`] 参照、ノートランプは最強扱い）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Bid {
+    /// 宣言する獲得絵札枚数（13〜20）。
     pub tricks: u8,
+    /// 切り札の選択。
     pub trump: Trump,
 }
 

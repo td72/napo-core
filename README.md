@@ -1,1 +1,125 @@
 # napo-core
+
+5人制ナポレオン（トランプゲーム）のコアロジックを実装する Rust ライブラリ。
+オンライン対戦サーバ・機械学習シミュレータの共通基盤として使うことを想定して設計されている。
+
+## 設計指針
+
+- **決定論的**: 同じ `(Rules, seed, Action 列)` から同一の局面・スコアが完全に再現される。
+- **アクション駆動 API**: チェスエンジン風に `legal_actions()` → `apply(action)` のループで進行。不正手は legal リストから除外することで型レベルに排除する。
+- **情報秘匿対応**: `Game::observation(player)` でプレイヤー視点のビューを取り出せる（自分の手札・公開済み履歴のみ）。
+- **完全な履歴保持**: `Game::action_log()` で全 Action 履歴、`Phase::Finished` で終局時の trick 一覧・宣言・副官情報を保持。`feature = "serde"` で全状態を JSON 永続化可能。
+
+## 採用ローカルルール
+
+- 5人固定 / 52枚（ジョーカーなし）/ 各10枚 + 場札2枚
+- 宣言 13〜20、ノートランプあり、同枚数はスート強さでタイブレーク
+- 全員パスで配り直し
+- 副官: 任意のカード指定可（自己副官 OK）。指名カードがプレイされた瞬間に発覚
+- 場札交換: 2枚を非公開で捨てる。**ただし絵札は公開され、連合軍に算入される**
+- 絵札 = A, K, Q, J, **10**（5ランク × 4スート = 20枚）
+
+### 特殊カード
+
+| カード | 役 | 効果 |
+|---|---|---|
+| ♠A | マイティ | 常時最強 |
+| ♥Q | よろめき | マイティと同トリックの場合のみマイティに勝つ |
+| 切り札のJ | 正J | 切り札の最強カード扱い |
+| 切り札と同色他スートのJ | 裏J | 切り札の2番目の強さ |
+
+ノートランプ時は正J・裏Jの概念は無効。マイティ・よろめきは機能継続。
+
+### same2
+
+2周目以降のトリックで、**全員がリードスートを出し**、かつ **役札（マイティ・正J・裏J・よろめき）が1枚も登場しない**場合：
+
+- そのトリックに普通の J があれば → J が勝つ
+- J もなければ → 2 が勝つ（A, K, Q, 10 を逆転）
+
+### 配点（基本点 B = 宣言 - 12、ゼロサム）
+
+| 結果 | ナポ | 副官 | 連合各 |
+|---|---|---|---|
+| ナポ側勝利（副官あり） | +2B | +B | -B |
+| 連合側勝利（副官あり） | -2B | -B | +B |
+| 一人立ちナポ側勝利 | +4B | -- | -B |
+| 一人立ち連合側勝利 | -4B | -- | +B |
+| 全取り（20宣言以外）でナポ郡負け | 連合側勝利と同じ | | |
+
+## クイックスタート
+
+```rust
+use napo_core::card::{Card, Rank, Suit};
+use napo_core::{Action, Bid, Game, Rules, Trump};
+
+let mut game = Game::new(Rules::default(), 42);
+
+// ビッドフェーズ
+game.apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade)))).unwrap();
+for _ in 0..4 { game.apply(Action::Pass).unwrap(); }
+
+// 副官指定
+game.apply(Action::DeclareAdjutant(Card::new(Suit::Heart, Rank::Ace))).unwrap();
+
+// 場札交換 → プレイ
+while !game.is_finished() {
+    let actions = game.legal_actions();
+    game.apply(actions[0].clone()).unwrap();
+}
+
+let scores = game.scores().unwrap();
+assert_eq!(scores.iter().sum::<i32>(), 0);
+```
+
+## 主な公開 API
+
+| 型 / 関数 | 役割 |
+|---|---|
+| `Game::new(rules, seed)` | ゲーム開始 |
+| `Game::replay(rules, seed, actions)` | Action 列から局を再構築 |
+| `Game::legal_actions()` | 現在のフェーズで適法な Action 一覧 |
+| `Game::apply(action)` | Action を1つ適用 |
+| `Game::observation(player)` | 指定プレイヤー視点のビュー（情報秘匿あり） |
+| `Game::action_log()` | これまでの全 Action 履歴 |
+| `Game::phase()` | 現在のフェーズ |
+| `Game::scores()` | 終局後のプレイヤー別スコア |
+
+## Feature flags
+
+| feature | 説明 |
+|---|---|
+| `serde` | 公開型に `Serialize` / `Deserialize` を実装。`Game` 全体の JSON ラウンドトリップが可能 |
+
+```toml
+[dependencies]
+napo-core = { version = "0.1", features = ["serde"] }
+```
+
+## 開発
+
+```bash
+cargo test --all-features        # 全テスト実行
+cargo fmt --all -- --check       # フォーマットチェック
+cargo clippy --all-targets --all-features -- -D warnings  # lint
+cargo doc --no-deps --all-features --open  # API ドキュメント
+```
+
+### pre-commit
+
+`pre-commit` を使うと commit 前に自動で fmt / clippy が走る:
+
+```bash
+pip install pre-commit
+pre-commit install
+pre-commit install --hook-type pre-push  # push 時に test も実行
+```
+
+### CI
+
+GitHub Actions で fmt / clippy / test の3ジョブが PR と main への push で実行される
+（`.github/workflows/ci.yml`）。
+
+## ライセンス
+
+MIT — 詳細は `LICENSE` を参照。

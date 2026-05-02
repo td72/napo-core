@@ -1,3 +1,43 @@
+//! # napo-core
+//!
+//! 5人制ナポレオン（トランプゲーム）のコアロジックを実装するライブラリ。
+//! オンライン対戦サーバ・ML シミュレータの共通基盤として使うことを想定し、
+//! **決定論的（同じ seed と Action 列で完全再現）** かつ
+//! **アクション駆動API**（`legal_actions()` → `apply(action)`）で設計されている。
+//!
+//! ## クイックスタート
+//!
+//! ```no_run
+//! use napo_core::{Action, Bid, Game, Rules, Trump};
+//! use napo_core::card::{Card, Rank, Suit};
+//!
+//! let mut game = Game::new(Rules::default(), 42);
+//! game.apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade)))).unwrap();
+//! for _ in 0..4 { game.apply(Action::Pass).unwrap(); }
+//! game.apply(Action::DeclareAdjutant(Card::new(Suit::Heart, Rank::Ace))).unwrap();
+//!
+//! while !game.is_finished() {
+//!     let action = game.legal_actions()[0].clone();
+//!     game.apply(action).unwrap();
+//! }
+//! ```
+//!
+//! ## モジュール構成
+//!
+//! - [`card`] : カード・スート・ランク
+//! - [`deck`] : 52枚デッキ + シード可シャッフル
+//! - [`rules`] : ルールパラメータ
+//! - [`bid`] : 宣言（ビッド）
+//! - [`trick`] : トリック勝者判定
+//! - [`action`] : プレイヤー行動
+//! - [`state`] : ゲームフェーズ
+//! - [`score`] : 配点
+//! - [`game`] : 公開API（[`Game`]、[`Observation`]）
+//!
+//! ## Feature flags
+//!
+//! - `serde` : 公開型に `Serialize`/`Deserialize` を実装。[`Game`] 全体のラウンドトリップが可能。
+
 pub mod action;
 pub mod bid;
 pub mod card;
