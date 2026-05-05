@@ -208,9 +208,9 @@ fn mighty_obeys_must_follow_suit() {
                     let canonical = lead_card.suit;
                     let has_lead_suit = obs.hand.iter().any(|c| c.suit == canonical);
                     if has_lead_suit && obs.hand.contains(&Card::mighty()) {
-                        let mighty_legal = actions.iter().any(
-                            |a| matches!(a, Action::PlayCard(c) if *c == Card::mighty()),
-                        );
+                        let mighty_legal = actions
+                            .iter()
+                            .any(|a| matches!(a, Action::PlayCard(c) if *c == Card::mighty()));
                         total_checks += 1;
                         assert!(
                             !mighty_legal,

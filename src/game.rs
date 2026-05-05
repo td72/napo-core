@@ -145,13 +145,9 @@ impl Game {
         let placeholder_card = Card::new(Suit::Spade, Rank::Ace);
         let placeholder_bid = Bid::new(self.rules.min_declared_tricks, Trump::Suit(Suit::Spade));
         let (declarer, bid, adjutant_card, adjutant_player, tricks) = match &self.phase {
-            Phase::Bidding { next, .. } => (
-                *next,
-                placeholder_bid,
-                placeholder_card,
-                None,
-                Vec::new(),
-            ),
+            Phase::Bidding { next, .. } => {
+                (*next, placeholder_bid, placeholder_card, None, Vec::new())
+            }
             Phase::DeclareAdjutant { declarer, bid } => {
                 (*declarer, *bid, placeholder_card, None, Vec::new())
             }
@@ -879,7 +875,8 @@ mod tests {
     fn abandon_from_playing_keeps_completed_tricks() {
         let mut g = Game::new(Rules::default(), 42);
         // Bid 13S, 4 pass → DeclareAdjutant, Adjutant, ExchangeWidow → Playing
-        g.apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade)))).unwrap();
+        g.apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade))))
+            .unwrap();
         for _ in 0..4 {
             g.apply(Action::Pass).unwrap();
         }
