@@ -42,6 +42,7 @@ pub mod action;
 pub mod bid;
 pub mod card;
 pub mod deck;
+pub mod error;
 pub mod game;
 pub mod match_set;
 pub mod rules;
@@ -56,7 +57,25 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub use action::Action;
 pub use bid::{Bid, Trump};
 pub use card::{Card, Rank, Suit};
+pub use error::{Error, Result};
 pub use game::{Game, Observation};
 pub use match_set::Match;
 pub use rules::Rules;
 pub use state::Phase;
+
+#[cfg(test)]
+mod send_sync_assertions {
+    /// 主要型がスレッド境界を越えられることをコンパイル時に保証する。
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    #[test]
+    fn public_types_are_send_sync() {
+        assert_send_sync::<super::Game>();
+        assert_send_sync::<super::Match>();
+        assert_send_sync::<super::Observation>();
+        assert_send_sync::<super::Action>();
+        assert_send_sync::<super::Rules>();
+        assert_send_sync::<super::Phase>();
+        assert_send_sync::<super::Error>();
+    }
+}
