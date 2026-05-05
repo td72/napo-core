@@ -44,6 +44,10 @@ fn combinations<T: Copy>(pool: &[T], k: usize) -> Vec<Vec<T>> {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Game {
+    /// 永続化フォーマットのスキーマバージョン。`crate::SCHEMA_VERSION` と一致する想定。
+    /// 古い JSON を読むときの互換チェックに使う。
+    #[cfg_attr(feature = "serde", serde(default))]
+    schema_version: u32,
     rules: Rules,
     hands: Vec<Vec<Card>>,
     widow: Vec<Card>,
@@ -52,6 +56,8 @@ pub struct Game {
     bid_history: Vec<(usize, Option<Bid>)>,
     seed: u64,
     deal_attempts: u32,
+    /// 配り開始のビッダー seat（rotation 用に外部から指定可）。
+    first_bidder: usize,
     /// 適用された全 Action の履歴（各エントリは (actor, action)）。
     /// `Game::replay` で同一手順を再構築できるよう、apply のたびに追記される。
     action_log: Vec<(usize, Action)>,
@@ -86,8 +92,18 @@ pub struct Observation {
 
 impl Game {
     pub fn new(rules: Rules, seed: u64) -> Self {
+        Self::with_first_bidder(rules, seed, 0)
+    }
+
+    /// 最初のビッダー seat を指定してゲーム開始。Match での回転用。
+    pub fn with_first_bidder(rules: Rules, seed: u64, first_bidder: usize) -> Self {
         rules.validate().expect("invalid rules");
+        assert!(
+            first_bidder < rules.num_players,
+            "first_bidder must be < num_players"
+        );
         let mut g = Game {
+            schema_version: crate::SCHEMA_VERSION,
             rules,
             hands: Vec::new(),
             widow: Vec::new(),
@@ -95,15 +111,21 @@ impl Game {
             phase: Phase::Bidding {
                 current_bid: None,
                 passed: Vec::new(),
-                next: 0,
+                next: first_bidder,
             },
             bid_history: Vec::new(),
             seed,
             deal_attempts: 0,
+            first_bidder,
             action_log: Vec::new(),
         };
         g.deal_new_hand();
         g
+    }
+
+    /// このゲームのスキーマバージョン。`crate::SCHEMA_VERSION` と一致するか検証用。
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
     }
 
     /// 同一の (rules, seed, actions) からゲームを再構築する。決定論性のテストや
@@ -114,6 +136,35 @@ impl Game {
             game.apply(action.clone())?;
         }
         Ok(game)
+    }
+
+    /// (rules, seed, actions) からゲームを1手ずつ再生する Iterator。
+    /// 各要素は「Action を適用する直前の Game」と「適用される Action」のペア。
+    /// 全走査で O(n) 1パスなので、リプレイ UI の前進アニメーションに最適。
+    ///
+    /// ```no_run
+    /// # use napo_core::{Action, Bid, Game, Rules, Trump};
+    /// # use napo_core::card::Suit;
+    /// # let rules = Rules::default();
+    /// # let actions: Vec<Action> = vec![Action::Pass];
+    /// for step in Game::step_iter(rules, 42, &actions) {
+    ///     let (snapshot, action) = step.unwrap();
+    ///     // snapshot は action 適用前の状態
+    /// }
+    /// ```
+    pub fn step_iter(
+        rules: Rules,
+        seed: u64,
+        actions: &[Action],
+    ) -> impl Iterator<Item = Result<(Game, Action), String>> + '_ {
+        let mut game = Some(Self::new(rules, seed));
+        actions.iter().map(move |action| {
+            let mut g = game.take().ok_or_else(|| "iterator drained".to_string())?;
+            let snapshot = g.clone();
+            g.apply(action.clone())?;
+            game = Some(g);
+            Ok((snapshot, action.clone()))
+        })
     }
 
     /// これまでに apply された Action の履歴 (actor, Action)。配り直しを跨いで保持される。
@@ -141,7 +192,7 @@ impl Game {
         self.phase = Phase::Bidding {
             current_bid: None,
             passed: vec![false; self.rules.num_players],
-            next: 0,
+            next: self.first_bidder,
         };
     }
 

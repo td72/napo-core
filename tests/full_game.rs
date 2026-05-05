@@ -126,6 +126,40 @@ fn discarded_face_cards_go_to_allied() {
     }
 }
 
+/// step_iter は適用前のスナップショットと action を1ペアずつ返す。
+#[test]
+fn step_iter_yields_pre_action_snapshots() {
+    let rules = Rules::default();
+    let seed = 11;
+    let mut game = Game::new(rules.clone(), seed);
+    game.apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade))))
+        .unwrap();
+    for _ in 0..4 {
+        game.apply(Action::Pass).unwrap();
+    }
+
+    let actions: Vec<Action> = game.action_log().iter().map(|(_, a)| a.clone()).collect();
+    let mut count = 0;
+    for step in Game::step_iter(rules, seed, &actions) {
+        let (snapshot, action) = step.unwrap();
+        // スナップショットは action を適用する直前の状態
+        // 最初のスナップショットは Bidding フェーズで誰もまだ動いていない
+        if count == 0 {
+            assert_eq!(snapshot.action_log().len(), 0);
+            assert!(matches!(action, Action::Bid(_)));
+        }
+        count += 1;
+    }
+    assert_eq!(count, actions.len());
+}
+
+/// schema_version が新規ゲームにセットされる。
+#[test]
+fn schema_version_is_set_on_new() {
+    let game = Game::new(Rules::default(), 0);
+    assert_eq!(game.schema_version(), napo_core::SCHEMA_VERSION);
+}
+
 /// 観測APIは自分以外の手札を見せない。
 #[test]
 fn observation_hides_other_hands() {

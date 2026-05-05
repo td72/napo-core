@@ -43,14 +43,20 @@ pub mod bid;
 pub mod card;
 pub mod deck;
 pub mod game;
+pub mod match_set;
 pub mod rules;
 pub mod score;
 pub mod state;
 pub mod trick;
 
+/// 永続化フォーマットのスキーマバージョン。`Game` / `Match` 等に埋め込まれ、
+/// 古い JSON を読むときの互換チェックに使う。破壊的変更時に bump する。
+pub const SCHEMA_VERSION: u32 = 1;
+
 pub use action::Action;
 pub use bid::{Bid, Trump};
 pub use card::{Card, Rank, Suit};
 pub use game::{Game, Observation};
+pub use match_set::Match;
 pub use rules::Rules;
 pub use state::Phase;
