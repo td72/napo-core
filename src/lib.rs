@@ -24,19 +24,21 @@
 //!
 //! ## モジュール構成
 //!
-//! - [`card`] : カード・スート・ランク
+//! - [`card`] : カード・スート・ランク（[`Card`] / [`Suit`] / [`Rank`]、`FromStr` 対応）
 //! - [`deck`] : 52枚デッキ + シード可シャッフル
-//! - [`rules`] : ルールパラメータ
-//! - [`bid`] : 宣言（ビッド）
+//! - [`rules`] : ルールパラメータ（[`Rules`]）
+//! - [`bid`] : 宣言（[`Bid`] / [`Trump`]）
 //! - [`trick`] : トリック勝者判定
-//! - [`action`] : プレイヤー行動
-//! - [`state`] : ゲームフェーズ
+//! - [`action`] : プレイヤー行動（[`Action`]）
+//! - [`state`] : ゲームフェーズ（[`Phase`]）
 //! - [`score`] : 配点
-//! - [`game`] : 公開API（[`Game`]、[`Observation`]）
+//! - [`game`] : 1局の公開API（[`Game`] / [`Observation`]）
+//! - [`match_set`] : 複数局のセッション（[`Match`]）
+//! - [`error`] : 型付きエラー（[`Error`] / [`Result`]）
 //!
 //! ## Feature flags
 //!
-//! - `serde` : 公開型に `Serialize`/`Deserialize` を実装。[`Game`] 全体のラウンドトリップが可能。
+//! - `serde` : 公開型に `Serialize`/`Deserialize` を実装。[`Game`] / [`Match`] 全体の JSON ラウンドトリップが可能。
 
 pub mod action;
 pub mod bid;

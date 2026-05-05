@@ -105,6 +105,33 @@ assert_eq!(scores.iter().sum::<i32>(), 0);
 `napo_core::SCHEMA_VERSION` 定数で公開。`Game` / `Match` の serde フィールドに同梱され、
 古い JSON を読むときの互換チェックに使える（破壊的変更時に bump）。
 
+### エラー型
+
+`apply` などの戻り値は `napo_core::Result<T>` (= `Result<T, Error>`) で、`Error` は thiserror の enum。
+バリアント例：
+
+```rust
+use napo_core::Error;
+match game.apply(action) {
+    Err(Error::IllegalBid(b)) => /* 不正な宣言 */ unreachable!(),
+    Err(Error::MustFollowSuit) => /* マスト・フォロー違反 */ unreachable!(),
+    Err(Error::GameFinished) => /* 終局済み */ unreachable!(),
+    Err(_) => unreachable!(),
+    Ok(()) => {}
+}
+```
+
+### カード文字列パース
+
+`Card` / `Suit` / `Rank` は `FromStr` を実装：
+
+```rust
+use napo_core::card::Card;
+let card: Card = "♠A".parse().unwrap();        // Unicode 記号
+let card: Card = "SA".parse().unwrap();        // 1文字スート
+let card: Card = "spade-ace".parse().unwrap(); // 区切り付き英語
+```
+
 ## Feature flags
 
 | feature | 説明 |

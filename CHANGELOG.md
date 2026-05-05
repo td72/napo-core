@@ -5,18 +5,7 @@
 
 ## [Unreleased]
 
-### Added
-- 型付きエラー型 `Error` を `thiserror` で実装。`Result<()>` 型エイリアスを公開
-- `Card::from_str` 実装（`"♠A"` / `"SA"` / `"spade-ace"` 等の表記揺れに対応）
-- `examples/` ディレクトリ（アプリ着手用テンプレ）
-- 主要型の `Send + Sync` をコンパイル時に保証する静的アサーション
-- `Cargo.toml` メタ情報（description / license / repository / keywords / categories）
-
-### Changed
-- `Game::apply` などの戻り値が `Result<(), String>` から `Result<()>` (= `Result<(), Error>`) に
-- `Match` モジュールを `r#match` から `match_set` に改名（キーワード回避）
-
-## [0.1.0] - 2026-05-05
+最初のリリース `0.1.0` に向けた全変更。タグ発行時に下記をそのまま `[0.1.0] - YYYY-MM-DD` セクションに移行する。
 
 ### Added
 
@@ -33,14 +22,22 @@
 - `Game::observation(player)` で情報秘匿付きビュー
 - `Game::action_log` で全行動履歴
 - `Game::replay` / `Game::step_iter` で局のリプレイ
-- `Match` 型で複数局のセッション管理（累積スコア、ビッダー回転、各局の決定論的 seed）
+- `Match` 型（`match_set` モジュール）で複数局のセッション管理（累積スコア、ビッダー回転、各局の決定論的 seed）
 - `napo_core::SCHEMA_VERSION` で永続化フォーマット版
+- 型付きエラー `Error` (thiserror) と `Result<T>` 型エイリアス
+- `Card` / `Suit` / `Rank` に `FromStr` 実装（Unicode記号 / 1文字略号 / 英語 / 区切り対応）
+- 主要型の `Send + Sync` をコンパイル時に保証する静的アサーション
 
 #### Feature flags
 - `serde`：`Serialize` / `Deserialize` の派生（`Game` / `Match` 全状態の JSON ラウンドトリップ可）
 
+#### サンプル
+- `examples/random_self_play` : ランダム戦略で1局打ち切り
+- `examples/match_session` : 5局セッションの累積スコア
+- `examples/replay_dump` : action_log の JSON ラウンドトリップ + リプレイ一致確認
+
 #### 開発インフラ
 - mise によるツール管理（rust stable, prek）とタスクランナー
-- prek （pre-commit 互換）の `.pre-commit-config.yaml`
+- prek（pre-commit 互換）の `.pre-commit-config.yaml`
 - GitHub Actions CI（fmt / clippy / test、`-D warnings`）
-- README、rustdoc、ライセンス（MIT）
+- README / rustdoc / `Cargo.toml` メタ情報 / MIT ライセンス
