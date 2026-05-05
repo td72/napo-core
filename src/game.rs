@@ -2,6 +2,7 @@ use crate::action::Action;
 use crate::bid::{Bid, Trump};
 use crate::card::Card;
 use crate::deck::deal;
+use crate::error::{Error, Result};
 use crate::rules::Rules;
 use crate::score::settle;
 use crate::state::{CompletedTrick, Phase};
@@ -130,7 +131,7 @@ impl Game {
 
     /// 同一の (rules, seed, actions) からゲームを再構築する。決定論性のテストや
     /// 試合のリプレイに使う。各 Action は呼び出し時点で legal でなければエラー。
-    pub fn replay(rules: Rules, seed: u64, actions: &[Action]) -> Result<Self, String> {
+    pub fn replay(rules: Rules, seed: u64, actions: &[Action]) -> Result<Self> {
         let mut game = Self::new(rules, seed);
         for action in actions {
             game.apply(action.clone())?;
@@ -156,10 +157,10 @@ impl Game {
         rules: Rules,
         seed: u64,
         actions: &[Action],
-    ) -> impl Iterator<Item = Result<(Game, Action), String>> + '_ {
+    ) -> impl Iterator<Item = Result<(Game, Action)>> + '_ {
         let mut game = Some(Self::new(rules, seed));
         actions.iter().map(move |action| {
-            let mut g = game.take().ok_or_else(|| "iterator drained".to_string())?;
+            let mut g = game.take().expect("step_iter game state");
             let snapshot = g.clone();
             g.apply(action.clone())?;
             game = Some(g);
@@ -363,10 +364,8 @@ impl Game {
 
     /// Action を1つ適用してフェーズを進める。
     /// 不正手は `Err` を返す（成功時のみ `action_log` に追記）。
-    pub fn apply(&mut self, action: Action) -> Result<(), String> {
-        let actor = self
-            .current_player()
-            .ok_or_else(|| "game finished".to_string())?;
+    pub fn apply(&mut self, action: Action) -> Result<()> {
+        let actor = self.current_player().ok_or(Error::GameFinished)?;
         let result = match self.phase.clone() {
             Phase::Bidding {
                 current_bid,
@@ -399,7 +398,7 @@ impl Game {
                 current_trick,
                 completed,
             ),
-            Phase::Finished { .. } => Err("game finished".into()),
+            Phase::Finished { .. } => Err(Error::GameFinished),
         };
         if result.is_ok() {
             self.action_log.push((actor, action));
@@ -413,7 +412,7 @@ impl Game {
         current_bid: Option<(usize, Bid)>,
         passed: &mut [bool],
         next: usize,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         match action {
             Action::Pass => {
                 passed[next] = true;
@@ -422,18 +421,21 @@ impl Game {
             }
             Action::Bid(b) => {
                 if !b.is_legal(&self.rules) {
-                    return Err(format!("illegal bid: {:?}", b));
+                    return Err(Error::IllegalBid(b));
                 }
                 if let Some((_, current)) = current_bid
                     && !b.beats(current, &self.rules)
                 {
-                    return Err("bid must exceed current bid".into());
+                    return Err(Error::BidNotHighEnough);
                 }
                 self.bid_history.push((next, Some(b)));
                 let new_bid = Some((next, b));
                 self.advance_bidding(new_bid, passed.to_vec(), next)
             }
-            _ => Err("only Bid or Pass allowed in bidding".into()),
+            other => Err(Error::UnexpectedAction {
+                expected: "Bid or Pass",
+                actual: other,
+            }),
         }
     }
 
@@ -442,7 +444,7 @@ impl Game {
         current_bid: Option<(usize, Bid)>,
         passed: Vec<bool>,
         last_actor: usize,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         let n = self.rules.num_players;
         let active: Vec<usize> = (0..n).filter(|i| !passed[*i]).collect();
 
@@ -477,7 +479,7 @@ impl Game {
         Ok(())
     }
 
-    fn apply_adjutant(&mut self, action: Action, declarer: usize, bid: Bid) -> Result<(), String> {
+    fn apply_adjutant(&mut self, action: Action, declarer: usize, bid: Bid) -> Result<()> {
         match action {
             Action::DeclareAdjutant(card) => {
                 self.phase = Phase::WidowExchange {
@@ -487,7 +489,10 @@ impl Game {
                 };
                 Ok(())
             }
-            _ => Err("only DeclareAdjutant allowed".into()),
+            other => Err(Error::UnexpectedAction {
+                expected: "DeclareAdjutant",
+                actual: other,
+            }),
         }
     }
 
@@ -497,14 +502,14 @@ impl Game {
         declarer: usize,
         bid: Bid,
         adjutant_card: Card,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         match action {
             Action::ExchangeWidow { discard } => {
                 if discard.len() != self.rules.widow_size {
-                    return Err(format!(
-                        "must discard exactly {} cards",
-                        self.rules.widow_size
-                    ));
+                    return Err(Error::WrongDiscardSize {
+                        expected: self.rules.widow_size,
+                        actual: discard.len(),
+                    });
                 }
                 // 場札を手札に追加
                 let widow = std::mem::take(&mut self.widow);
@@ -512,7 +517,7 @@ impl Game {
                 // discard が手札にあるか確認
                 for c in &discard {
                     if !self.hands[declarer].contains(c) {
-                        return Err(format!("declarer does not hold {}", c));
+                        return Err(Error::DeclarerDoesNotHold(*c));
                     }
                 }
                 // 重複指定の検出
@@ -520,7 +525,7 @@ impl Game {
                 seen.sort_by_key(|c| (c.suit as u8, c.rank as u8));
                 seen.dedup();
                 if seen.len() != discard.len() {
-                    return Err("duplicate cards in discard".into());
+                    return Err(Error::DuplicateDiscard);
                 }
                 // 手札から discard を取り除き、捨て札へ
                 for c in &discard {
@@ -540,7 +545,10 @@ impl Game {
                 };
                 Ok(())
             }
-            _ => Err("only ExchangeWidow allowed".into()),
+            other => Err(Error::UnexpectedAction {
+                expected: "ExchangeWidow",
+                actual: other,
+            }),
         }
     }
 
@@ -555,17 +563,22 @@ impl Game {
         next: usize,
         mut current_trick: Vec<PlayedCard>,
         mut completed: Vec<CompletedTrick>,
-    ) -> Result<(), String> {
+    ) -> Result<()> {
         let card = match action {
             Action::PlayCard(c) => c,
-            _ => return Err("only PlayCard allowed".into()),
+            other => {
+                return Err(Error::UnexpectedAction {
+                    expected: "PlayCard",
+                    actual: other,
+                });
+            }
         };
         let hand = &self.hands[next];
         if !hand.contains(&card) {
-            return Err(format!("player {} does not hold {}", next, card));
+            return Err(Error::PlayerDoesNotHold { player: next, card });
         }
         if !self.is_playable(card, &current_trick, bid.trump, hand) {
-            return Err("must follow lead suit".into());
+            return Err(Error::MustFollowSuit);
         }
         let pos = self.hands[next].iter().position(|c| *c == card).unwrap();
         self.hands[next].remove(pos);

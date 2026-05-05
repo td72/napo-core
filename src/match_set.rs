@@ -2,6 +2,7 @@
 //! 最初のビッダー回転を扱う。
 
 use crate::action::Action;
+use crate::error::{Error, Result};
 use crate::game::Game;
 use crate::rules::Rules;
 
@@ -82,16 +83,16 @@ impl Match {
     }
 
     /// 進行中の局に Action を適用する（`current_hand_mut().apply(...)` のショートカット）。
-    pub fn apply(&mut self, action: Action) -> Result<(), String> {
+    pub fn apply(&mut self, action: Action) -> Result<()> {
         self.current_hand.apply(action)
     }
 
     /// 現在の局が完了していれば次の局を開始する。
     /// 累積スコアに加算し、完了局を保存し、配り直し seed と
     /// 最初のビッダー seat を進める。
-    pub fn start_next_hand(&mut self) -> Result<(), String> {
+    pub fn start_next_hand(&mut self) -> Result<()> {
         if !self.current_hand.is_finished() {
-            return Err("current hand is not finished".into());
+            return Err(Error::CurrentHandNotFinished);
         }
         let scores = self
             .current_hand

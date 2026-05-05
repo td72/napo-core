@@ -53,12 +53,12 @@ impl Default for Rules {
 }
 
 impl Rules {
-    pub fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> crate::error::Result<()> {
         if self.num_players * self.hand_size + self.widow_size != 52 {
-            return Err(format!(
+            return Err(crate::error::Error::InvalidRules(format!(
                 "deck size mismatch: {} players * {} hand + {} widow != 52",
                 self.num_players, self.hand_size, self.widow_size
-            ));
+            )));
         }
         Ok(())
     }
