@@ -87,6 +87,12 @@ impl Match {
         self.current_hand.apply(action)
     }
 
+    /// 進行中の局を強制終了する(`current_hand_mut().abandon()` のショートカット)。
+    /// 呼び出し後は `start_next_hand()` で次の局へ進める。
+    pub fn abandon_current_hand(&mut self) -> Result<()> {
+        self.current_hand.abandon()
+    }
+
     /// 現在の局が完了していれば次の局を開始する。
     /// 累積スコアに加算し、完了局を保存し、配り直し seed と
     /// 最初のビッダー seat を進める。

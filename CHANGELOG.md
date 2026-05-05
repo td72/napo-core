@@ -5,7 +5,22 @@
 
 ## [Unreleased]
 
-(no changes since 0.1.0)
+(no changes since 0.1.1)
+
+## [0.1.1] - 2026-05-06
+
+### Added
+
+- `Game::abandon()` で進行中の局を強制終了(scores=全0、`Phase::Finished` に遷移)。
+  Bidding/DeclareAdjutant 中など未確定の値は placeholder で埋まり、
+  `Game::was_abandoned()` で判定できる。
+- `Match::abandon_current_hand()`(`Game::abandon` のショートカット)。
+- 上記 4 ユニットテスト(Bidding 中 / Playing 中 / 二重 abandon / Match 経由)。
+
+### Notes
+
+- 内部 `Game` 構造体に隠しフィールド `abandoned: bool` (#[serde(default)]) を追加。
+  既存 JSON は false で読み込まれ、シリアライズ後方互換は保たれる。
 
 ## [0.1.0] - 2026-05-05
 

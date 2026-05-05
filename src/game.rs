@@ -62,6 +62,11 @@ pub struct Game {
     /// 適用された全 Action の履歴（各エントリは (actor, action)）。
     /// `Game::replay` で同一手順を再構築できるよう、apply のたびに追記される。
     action_log: Vec<(usize, Action)>,
+    /// `abandon()` で強制終了された場合 true。Phase::Finished の各フィールドは
+    /// (Bidding 中等で確定していなかった場合) placeholder の可能性がある。
+    /// scores は常に全 0 で記録される。
+    #[cfg_attr(feature = "serde", serde(default))]
+    abandoned: bool,
 }
 
 /// プレイヤー視点の局面ビュー。情報秘匿が必要な場で AI / UI に渡す対象。
@@ -119,9 +124,73 @@ impl Game {
             deal_attempts: 0,
             first_bidder,
             action_log: Vec::new(),
+            abandoned: false,
         };
         g.deal_new_hand();
         g
+    }
+
+    /// 進行中の局を強制終了する。すべての player のスコアは 0、
+    /// `was_abandoned()` が true を返すようになる。
+    /// 呼び出し時のフェーズで確定済みの値(declarer / bid / adjutant_card / completed tricks)は
+    /// `Phase::Finished` に保存され、未確定のものは placeholder で埋まる。
+    /// 既に終局済み(Phase::Finished)で呼ぶと `Error::GameFinished`。
+    pub fn abandon(&mut self) -> Result<()> {
+        use crate::bid::Trump;
+        use crate::card::{Rank, Suit};
+        if matches!(self.phase, Phase::Finished { .. }) {
+            return Err(Error::GameFinished);
+        }
+        let scores = vec![0; self.rules.num_players];
+        let placeholder_card = Card::new(Suit::Spade, Rank::Ace);
+        let placeholder_bid = Bid::new(self.rules.min_declared_tricks, Trump::Suit(Suit::Spade));
+        let (declarer, bid, adjutant_card, adjutant_player, tricks) = match &self.phase {
+            Phase::Bidding { next, .. } => (
+                *next,
+                placeholder_bid,
+                placeholder_card,
+                None,
+                Vec::new(),
+            ),
+            Phase::DeclareAdjutant { declarer, bid } => {
+                (*declarer, *bid, placeholder_card, None, Vec::new())
+            }
+            Phase::WidowExchange {
+                declarer,
+                bid,
+                adjutant_card,
+            } => (*declarer, *bid, *adjutant_card, None, Vec::new()),
+            Phase::Playing {
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                completed,
+                ..
+            } => (
+                *declarer,
+                *bid,
+                *adjutant_card,
+                *adjutant_player,
+                completed.clone(),
+            ),
+            Phase::Finished { .. } => unreachable!(),
+        };
+        self.phase = Phase::Finished {
+            scores,
+            declarer,
+            bid,
+            adjutant_card,
+            adjutant_player,
+            tricks,
+        };
+        self.abandoned = true;
+        Ok(())
+    }
+
+    /// 直近の `abandon()` 呼び出しで強制終了されたかどうか。
+    pub fn was_abandoned(&self) -> bool {
+        self.abandoned
     }
 
     /// このゲームのスキーマバージョン。`crate::SCHEMA_VERSION` と一致するか検証用。
@@ -785,5 +854,66 @@ impl Game {
             visible_widow,
             revealed_face_discards,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bid::Trump;
+    use crate::card::Suit;
+
+    #[test]
+    fn abandon_from_bidding_finishes_with_zero_scores() {
+        let mut g = Game::new(Rules::default(), 42);
+        assert!(matches!(g.phase(), Phase::Bidding { .. }));
+        assert!(!g.was_abandoned());
+
+        g.abandon().unwrap();
+        assert!(g.is_finished());
+        assert!(g.was_abandoned());
+        assert_eq!(g.scores().unwrap(), &[0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn abandon_from_playing_keeps_completed_tricks() {
+        let mut g = Game::new(Rules::default(), 42);
+        // Bid 13S, 4 pass → DeclareAdjutant, Adjutant, ExchangeWidow → Playing
+        g.apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade)))).unwrap();
+        for _ in 0..4 {
+            g.apply(Action::Pass).unwrap();
+        }
+        let adj = Card::new(Suit::Heart, crate::card::Rank::Ace);
+        g.apply(Action::DeclareAdjutant(adj)).unwrap();
+        // exchange widow with first 2 legal
+        let widow_actions = g.legal_actions();
+        g.apply(widow_actions.into_iter().next().unwrap()).unwrap();
+        assert!(matches!(g.phase(), Phase::Playing { .. }));
+
+        g.abandon().unwrap();
+        assert!(g.is_finished());
+        assert!(g.was_abandoned());
+        assert_eq!(g.scores().unwrap(), &[0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn abandon_after_finished_errors() {
+        let mut g = Game::new(Rules::default(), 42);
+        g.abandon().unwrap();
+        let r = g.abandon();
+        assert!(matches!(r, Err(Error::GameFinished)));
+    }
+
+    #[test]
+    fn match_abandon_then_start_next_hand() {
+        use crate::Match;
+        let mut m = Match::new(Rules::default(), 1);
+        m.abandon_current_hand().unwrap();
+        assert!(m.current_hand().is_finished());
+        assert!(m.current_hand().was_abandoned());
+        m.start_next_hand().unwrap();
+        // hand_count が 1 増える、cumulative_scores は 0 のまま
+        assert_eq!(m.hand_count(), 1);
+        assert_eq!(m.cumulative_scores(), &[0, 0, 0, 0, 0]);
     }
 }
