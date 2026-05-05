@@ -149,6 +149,16 @@ mise run hooks
 
 `.pre-commit-config.yaml` は pre-commit と同形式で共有可能。
 
+### サンプル
+
+`examples/` にアプリ着手用のテンプレートがある:
+
+```bash
+cargo run --example random_self_play              # ランダム戦略で1局打ち切り
+cargo run --example match_session                 # 5局のセッション
+cargo run --example replay_dump --features serde  # action_log を JSON で書き出し → リプレイで一致確認
+```
+
 ### CI
 
 GitHub Actions で fmt / clippy / test の3ジョブが PR と main への push で実行される
