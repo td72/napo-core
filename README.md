@@ -74,16 +74,36 @@ assert_eq!(scores.iter().sum::<i32>(), 0);
 
 ## 主な公開 API
 
+### `Game`（1局）
+
 | 型 / 関数 | 役割 |
 |---|---|
-| `Game::new(rules, seed)` | ゲーム開始 |
+| `Game::new(rules, seed)` | ゲーム開始（最初のビッダー = seat 0） |
+| `Game::with_first_bidder(rules, seed, seat)` | 最初のビッダー指定でゲーム開始 |
 | `Game::replay(rules, seed, actions)` | Action 列から局を再構築 |
+| `Game::step_iter(rules, seed, actions)` | 1手ずつ (snapshot, action) を返す Iterator（リプレイUI用） |
 | `Game::legal_actions()` | 現在のフェーズで適法な Action 一覧 |
 | `Game::apply(action)` | Action を1つ適用 |
 | `Game::observation(player)` | 指定プレイヤー視点のビュー（情報秘匿あり） |
 | `Game::action_log()` | これまでの全 Action 履歴 |
 | `Game::phase()` | 現在のフェーズ |
 | `Game::scores()` | 終局後のプレイヤー別スコア |
+| `Game::schema_version()` | 永続化フォーマットのスキーマバージョン |
+
+### `Match`（複数局のセッション）
+
+| 型 / 関数 | 役割 |
+|---|---|
+| `Match::new(rules, base_seed)` | セッション開始（累積スコア = 0） |
+| `Match::current_hand_mut()` | 進行中の局を操作（`apply` 等） |
+| `Match::start_next_hand()` | 終了した局のスコアを累積し、次の局を開始（最初のビッダーは1ずつ回転） |
+| `Match::cumulative_scores()` | プレイヤー別の累積スコア |
+| `Match::completed_hands()` | 過去のすべての完了局（リプレイ可能） |
+
+### スキーマバージョン
+
+`napo_core::SCHEMA_VERSION` 定数で公開。`Game` / `Match` の serde フィールドに同梱され、
+古い JSON を読むときの互換チェックに使える（破壊的変更時に bump）。
 
 ## Feature flags
 
