@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 /// トランプの4スート。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -156,6 +157,84 @@ impl fmt::Display for Card {
     }
 }
 
+/// `Suit` / `Rank` / `Card` の文字列パース失敗。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseCardError {
+    #[error("empty input")]
+    Empty,
+    #[error("unknown suit: {0:?}")]
+    UnknownSuit(String),
+    #[error("unknown rank: {0:?}")]
+    UnknownRank(String),
+    #[error("could not split into suit + rank: {0:?}")]
+    Malformed(String),
+}
+
+impl FromStr for Suit {
+    type Err = ParseCardError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "S" | "♠" | "SPADE" | "SPADES" => Ok(Suit::Spade),
+            "H" | "♥" | "HEART" | "HEARTS" => Ok(Suit::Heart),
+            "D" | "♦" | "DIAMOND" | "DIAMONDS" => Ok(Suit::Diamond),
+            "C" | "♣" | "CLUB" | "CLUBS" => Ok(Suit::Club),
+            _ => Err(ParseCardError::UnknownSuit(s.to_string())),
+        }
+    }
+}
+
+impl FromStr for Rank {
+    type Err = ParseCardError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_uppercase().as_str() {
+            "2" => Ok(Rank::Two),
+            "3" => Ok(Rank::Three),
+            "4" => Ok(Rank::Four),
+            "5" => Ok(Rank::Five),
+            "6" => Ok(Rank::Six),
+            "7" => Ok(Rank::Seven),
+            "8" => Ok(Rank::Eight),
+            "9" => Ok(Rank::Nine),
+            "10" | "T" => Ok(Rank::Ten),
+            "J" | "JACK" => Ok(Rank::Jack),
+            "Q" | "QUEEN" => Ok(Rank::Queen),
+            "K" | "KING" => Ok(Rank::King),
+            "A" | "ACE" => Ok(Rank::Ace),
+            _ => Err(ParseCardError::UnknownRank(s.to_string())),
+        }
+    }
+}
+
+impl FromStr for Card {
+    type Err = ParseCardError;
+
+    /// 受け入れる表記:
+    /// - `"♠A"` / `"S A"` / `"sa"` / `"spade-ace"`
+    /// - `"♥10"` / `"HT"` / `"H 10"` / `"heart-10"`
+    /// - 大文字小文字は無視。区切り（空白、`-`、`_`、`/`）は任意。
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.trim();
+        if s.is_empty() {
+            return Err(ParseCardError::Empty);
+        }
+        // 区切り文字で2分割を試みる
+        let separators: &[char] = &[' ', '-', '_', '/'];
+        if let Some(idx) = s.find(separators) {
+            let (a, b) = s.split_at(idx);
+            let b = &b[1..];
+            return Ok(Card::new(a.parse()?, b.parse()?));
+        }
+        // スートが Unicode 記号（先頭1文字）または1文字で始まる前提
+        let first_char = s.chars().next().unwrap();
+        let suit_len = first_char.len_utf8();
+        let (suit_str, rank_str) = s.split_at(suit_len);
+        if rank_str.is_empty() {
+            return Err(ParseCardError::Malformed(s.to_string()));
+        }
+        Ok(Card::new(suit_str.parse()?, rank_str.parse()?))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +257,69 @@ mod tests {
         assert_eq!(Suit::Club.same_color_partner(), Suit::Spade);
         assert_eq!(Suit::Heart.same_color_partner(), Suit::Diamond);
         assert_eq!(Suit::Diamond.same_color_partner(), Suit::Heart);
+    }
+
+    #[test]
+    fn parse_card_unicode_suit() {
+        assert_eq!(
+            "♠A".parse::<Card>().unwrap(),
+            Card::new(Suit::Spade, Rank::Ace)
+        );
+        assert_eq!(
+            "♥10".parse::<Card>().unwrap(),
+            Card::new(Suit::Heart, Rank::Ten)
+        );
+    }
+
+    #[test]
+    fn parse_card_letter_suit() {
+        assert_eq!(
+            "SA".parse::<Card>().unwrap(),
+            Card::new(Suit::Spade, Rank::Ace)
+        );
+        assert_eq!(
+            "ht".parse::<Card>().unwrap(),
+            Card::new(Suit::Heart, Rank::Ten)
+        );
+        assert_eq!(
+            "C2".parse::<Card>().unwrap(),
+            Card::new(Suit::Club, Rank::Two)
+        );
+    }
+
+    #[test]
+    fn parse_card_with_separator() {
+        assert_eq!(
+            "spade-ace".parse::<Card>().unwrap(),
+            Card::new(Suit::Spade, Rank::Ace)
+        );
+        assert_eq!(
+            "heart 10".parse::<Card>().unwrap(),
+            Card::new(Suit::Heart, Rank::Ten)
+        );
+        assert_eq!(
+            "diamonds_jack".parse::<Card>().unwrap(),
+            Card::new(Suit::Diamond, Rank::Jack)
+        );
+    }
+
+    #[test]
+    fn parse_card_errors() {
+        assert!("".parse::<Card>().is_err());
+        assert!("X9".parse::<Card>().is_err());
+        assert!("SX".parse::<Card>().is_err());
+        assert!("S".parse::<Card>().is_err());
+    }
+
+    #[test]
+    fn parse_roundtrip_via_display() {
+        for s in &Suit::ALL {
+            for r in &Rank::ALL {
+                let c = Card::new(*s, *r);
+                let s = c.to_string();
+                assert_eq!(s.parse::<Card>().unwrap(), c, "roundtrip failed: {}", s);
+            }
+        }
     }
 
     #[test]
