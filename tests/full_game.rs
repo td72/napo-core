@@ -153,6 +153,85 @@ fn step_iter_yields_pre_action_snapshots() {
     assert_eq!(count, actions.len());
 }
 
+/// マスト・フォロー: lead suit を持っているなら lead suit を出さなければならない。
+/// マイティ(♠A) も同じく ♠ として扱われ、「マイティはいつでも出せる」変則は採用していない。
+///
+/// 注意: 裏J（切り札と同色他スートのJ）は切り札扱いなので、ビジュアルスートと
+/// must-follow 上のスートが食い違う。テストでは Heart/Diamond リード時のみ判定し、
+/// ♠ リード（マイティ自身が follow 対象）と ♣ リード（裏J=♣J が Spade 扱いになる）
+/// は除外する。
+#[test]
+fn mighty_obeys_must_follow_suit() {
+    use napo_core::card::Card;
+    use rand::SeedableRng;
+    use rand::seq::IndexedRandom;
+
+    let mut rng = rand::rngs::StdRng::seed_from_u64(2026);
+    let rules = Rules::default();
+
+    let mut total_checks = 0u32;
+
+    for seed in 0u64..50 {
+        let mut game = Game::new(rules.clone(), seed);
+        if game
+            .apply(Action::Bid(Bid::new(13, Trump::Suit(Suit::Spade))))
+            .is_err()
+        {
+            continue;
+        }
+        for _ in 0..4 {
+            let _ = game.apply(Action::Pass);
+        }
+        if game
+            .apply(Action::DeclareAdjutant(Card::new(Suit::Heart, Rank::Ace)))
+            .is_err()
+        {
+            continue;
+        }
+        let acts = game.legal_actions();
+        if let Some(a) = acts.choose(&mut rng) {
+            let _ = game.apply(a.clone());
+        }
+
+        while !game.is_finished() {
+            let actor = game.current_player().unwrap();
+            let obs = game.observation(actor);
+            let actions = game.legal_actions();
+
+            if !obs.current_trick.is_empty() {
+                let lead_card = obs.current_trick[0].card;
+                // 純粋なビジュアル lead を信頼できるのは Heart / Diamond のみ
+                // （Spade は trump、Club は urajack=♣J が紛れる可能性）
+                let pure_lead = matches!(lead_card.suit, Suit::Heart | Suit::Diamond)
+                    && lead_card.rank != Rank::Jack;
+                if pure_lead {
+                    let canonical = lead_card.suit;
+                    let has_lead_suit = obs.hand.iter().any(|c| c.suit == canonical);
+                    if has_lead_suit && obs.hand.contains(&Card::mighty()) {
+                        let mighty_legal = actions.iter().any(
+                            |a| matches!(a, Action::PlayCard(c) if *c == Card::mighty()),
+                        );
+                        total_checks += 1;
+                        assert!(
+                            !mighty_legal,
+                            "Mighty was legal but {:?} is in hand and is the lead suit (seed={})",
+                            canonical, seed
+                        );
+                    }
+                }
+            }
+
+            let chosen = actions.choose(&mut rng).unwrap().clone();
+            game.apply(chosen).unwrap();
+        }
+    }
+
+    assert!(
+        total_checks > 0,
+        "no relevant trick was sampled — test did not exercise the constraint"
+    );
+}
+
 /// schema_version が新規ゲームにセットされる。
 #[test]
 fn schema_version_is_set_on_new() {
