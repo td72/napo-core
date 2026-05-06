@@ -5,7 +5,20 @@
 
 ## [Unreleased]
 
-(no changes since 0.1.1)
+(no changes since 0.1.2)
+
+## [0.1.2] - 2026-05-06
+
+### Fixed
+
+- `Game::observation` が `Phase::Finished` のとき declarer / bid / adjutant_card /
+  adjutant_player / tricks を返さず、すべて None / 空 Vec を返していた。
+  局終了後の UI で declarer 情報を取り出せず終局スコアボードが描画できない
+  問題があったため、Phase::Finished からこれらを公開するよう修正した。
+  - declarer: 公開
+  - adjutant_card: declarer のみ閲覧可、ただし adjutant_player が確定していたら
+    (副官公開済み)他プレイヤーにも閲覧可
+  - completed tricks: そのまま公開
 
 ## [0.1.1] - 2026-05-06
 
