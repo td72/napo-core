@@ -814,7 +814,31 @@ impl Game {
                     completed.len(),
                 )
             }
-            Phase::Finished { .. } => (None, None, None, None, Vec::new(), Vec::new(), 0),
+            Phase::Finished {
+                declarer,
+                bid,
+                adjutant_card,
+                adjutant_player,
+                tricks,
+                ..
+            } => {
+                // 局終了後も declarer / bid / completed tricks / 副官カードを観測可能にしておく。
+                // 副官カードは declarer か、副官が公開されたなら全員が見える。
+                let adj = if player == *declarer || adjutant_player.is_some() {
+                    Some(*adjutant_card)
+                } else {
+                    None
+                };
+                (
+                    Some((*declarer, *bid)),
+                    Some(*declarer),
+                    adj,
+                    *adjutant_player,
+                    tricks.clone(),
+                    Vec::new(),
+                    tricks.len(),
+                )
+            }
         };
 
         let visible_widow = match &self.phase {
