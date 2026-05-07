@@ -89,13 +89,11 @@ pub fn winner(played: &[PlayedCard], trump: Trump, trick_index: usize, rules: &R
     if rules.same2 && trick_index >= 1 {
         let all_lead = played.iter().all(|p| p.card.suit == lead);
         let any_yakufuda = played.iter().any(|p| is_yakufuda(p.card, trump, rules));
-        if all_lead && !any_yakufuda {
-            if let Some(j) = played.iter().find(|p| p.card.rank == Rank::Jack) {
-                return j.player;
-            }
-            if let Some(t) = played.iter().find(|p| p.card.rank == Rank::Two) {
-                return t.player;
-            }
+        if all_lead
+            && !any_yakufuda
+            && let Some(t) = played.iter().find(|p| p.card.rank == Rank::Two)
+        {
+            return t.player;
         }
     }
 
@@ -211,9 +209,10 @@ mod tests {
     }
 
     #[test]
-    fn same2_jack_beats_2() {
+    fn same2_two_wins_even_with_jack_present() {
         let r = Rules::default();
-        // trump = club, lead = diamond. ♦J is not seijack/urajack so not yakufuda.
+        // trump = club, lead = diamond. ♦J は seijack/urajack ではないので yakufuda 扱いにならない。
+        // J は同2 では何の特別扱いも受けず、2 が逆転勝ちする。
         let t = trick(&[
             (0, Card::new(Suit::Diamond, Rank::Ace)),
             (1, Card::new(Suit::Diamond, Rank::Jack)),
@@ -221,7 +220,22 @@ mod tests {
             (3, Card::new(Suit::Diamond, Rank::Ten)),
             (4, Card::new(Suit::Diamond, Rank::Nine)),
         ]);
-        assert_eq!(winner(&t, Trump::Suit(Suit::Club), 1, &r), 1);
+        assert_eq!(winner(&t, Trump::Suit(Suit::Club), 1, &r), 2);
+    }
+
+    #[test]
+    fn same2_does_not_fire_without_two() {
+        let r = Rules::default();
+        // trump = club, lead = diamond, all-diamond, no yakufuda, no 2.
+        // → 同2 は発動せず、通常通り最高ランクの ♦K が勝つ。
+        let t = trick(&[
+            (0, Card::new(Suit::Diamond, Rank::Five)),
+            (1, Card::new(Suit::Diamond, Rank::Jack)),
+            (2, Card::new(Suit::Diamond, Rank::Queen)),
+            (3, Card::new(Suit::Diamond, Rank::Ten)),
+            (4, Card::new(Suit::Diamond, Rank::King)),
+        ]);
+        assert_eq!(winner(&t, Trump::Suit(Suit::Club), 1, &r), 4);
     }
 
     #[test]
