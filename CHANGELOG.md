@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+(no changes since 0.2.0)
+
+## [0.2.0] - 2026-05-07
+
 ### Fixed
 
 - マスト・フォロー判定を **常に lead カードの表面スート** で行うよう統一(#1)。
@@ -17,19 +21,17 @@
   - `trick::lead_suit` は常に `played[0].card.suit` を返す
 
   なお裏J/正Jの **勝敗強度** (`trump_strength`)は据え置きで、切り札最強2枚扱いは維持。
-
-### Changed (breaking)
-
-- `trick::lead_suit` のシグネチャを `(played, trump, rules)` →
-  `(played)` に簡素化(public API)。
-
-### Fixed (cont.)
-
 - 同2(same2)ルールから J の特別勝ち分岐を削除(#2)。
   従来 `trick::winner` は same2 条件下で J を 2 より先に勝者扱いしていたが、
   仕様上 same2 が逆転勝ちさせるのは **2 のみ**。J は通常のランク比較で勝敗が決まる。
   - all_lead + 役札なし + 2 あり → ♦2 などが逆転勝ち
   - 同条件で 2 がない場合 → 最高ランクが通常通り勝つ(same2 は何も発動しない)
+
+### Changed (breaking)
+
+- `trick::lead_suit` のシグネチャを `(played, trump, rules)` →
+  `(played)` に簡素化(public API)。ダウンストリーム(napo-online 等)が直接呼んでいた
+  場合は引数を削るだけで済む。
 
 ## [0.1.2] - 2026-05-06
 

@@ -1,6 +1,6 @@
 [package]
 name = "napo-core"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "Core game engine for 5-player Japanese Napoleon (ナポレオン) — deterministic, action-driven, replay-friendly. Foundation for online play and ML simulation."
 license = "MIT"
