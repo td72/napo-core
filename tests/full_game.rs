@@ -156,10 +156,9 @@ fn step_iter_yields_pre_action_snapshots() {
 /// マスト・フォロー: lead suit を持っているなら lead suit を出さなければならない。
 /// マイティ(♠A) も同じく ♠ として扱われ、「マイティはいつでも出せる」変則は採用していない。
 ///
-/// 注意: 裏J（切り札と同色他スートのJ）は切り札扱いなので、ビジュアルスートと
-/// must-follow 上のスートが食い違う。テストでは Heart/Diamond リード時のみ判定し、
-/// ♠ リード（マイティ自身が follow 対象）と ♣ リード（裏J=♣J が Spade 扱いになる）
-/// は除外する。
+/// trump=♠ で固定しているので Spade lead は除外(マイティ自身が follow 対象になり、
+/// テストの assert と矛盾する)。それ以外の suit は Jack 含めすべて表面スート判定で
+/// must-follow が効く。
 #[test]
 fn mighty_obeys_must_follow_suit() {
     use napo_core::card::Card;
@@ -200,10 +199,7 @@ fn mighty_obeys_must_follow_suit() {
 
             if !obs.current_trick.is_empty() {
                 let lead_card = obs.current_trick[0].card;
-                // 純粋なビジュアル lead を信頼できるのは Heart / Diamond のみ
-                // （Spade は trump、Club は urajack=♣J が紛れる可能性）
-                let pure_lead = matches!(lead_card.suit, Suit::Heart | Suit::Diamond)
-                    && lead_card.rank != Rank::Jack;
+                let pure_lead = matches!(lead_card.suit, Suit::Heart | Suit::Diamond | Suit::Club);
                 if pure_lead {
                     let canonical = lead_card.suit;
                     let has_lead_suit = obs.hand.iter().any(|c| c.suit == canonical);

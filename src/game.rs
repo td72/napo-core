@@ -308,9 +308,8 @@ impl Game {
             Phase::Playing {
                 next,
                 current_trick,
-                bid,
                 ..
-            } => self.legal_play_actions(*next, current_trick, bid.trump),
+            } => self.legal_play_actions(*next, current_trick),
             Phase::Finished { .. } => Vec::new(),
         }
     }
@@ -376,55 +375,27 @@ impl Game {
         out
     }
 
-    fn legal_play_actions(
-        &self,
-        next: usize,
-        current_trick: &[PlayedCard],
-        trump: Trump,
-    ) -> Vec<Action> {
+    fn legal_play_actions(&self, next: usize, current_trick: &[PlayedCard]) -> Vec<Action> {
         let hand = &self.hands[next];
         let playable: Vec<Card> = hand
             .iter()
             .copied()
-            .filter(|&c| self.is_playable(c, current_trick, trump, hand))
+            .filter(|&c| self.is_playable(c, current_trick, hand))
             .collect();
         playable.into_iter().map(Action::PlayCard).collect()
     }
 
-    /// マスト・フォロー判定。リードがあれば、リードスート（seijack/urajack のリードは切り札スート）を持っているなら同スートを出す必要がある。
-    fn is_playable(
-        &self,
-        card: Card,
-        current_trick: &[PlayedCard],
-        trump: Trump,
-        hand: &[Card],
-    ) -> bool {
+    /// マスト・フォロー判定。lead カードの **表面スート** を持っていれば同スートを出す義務がある。
+    /// 裏J/正J もここでは表面スートそのまま(切り札としての勝敗強度は `trick::trump_strength` 側で別管理)。
+    fn is_playable(&self, card: Card, current_trick: &[PlayedCard], hand: &[Card]) -> bool {
         if current_trick.is_empty() {
             return true;
         }
-        let lead = trick::lead_suit(current_trick, trump, &self.rules);
-        if self.belongs_to_suit(card, lead, trump) {
+        let lead = trick::lead_suit(current_trick);
+        if card.suit == lead {
             return true;
         }
-        // リードスートを持っていなければ何でも可
-        !hand.iter().any(|c| self.belongs_to_suit(*c, lead, trump))
-    }
-
-    /// `suit` のカードとして扱うか。トランプ採用時、裏ジャックは切り札スート扱い（自スート扱いではない）。
-    fn belongs_to_suit(&self, card: Card, suit: crate::card::Suit, trump: Trump) -> bool {
-        if self.rules.seijack_urajack
-            && let Some(ts) = trump.as_suit()
-        {
-            let fj = trick::urajack(trump);
-            if Some(card) == fj {
-                return suit == ts;
-            }
-            let sj = trick::seijack(trump);
-            if Some(card) == sj {
-                return suit == ts;
-            }
-        }
-        card.suit == suit
+        !hand.iter().any(|c| c.suit == lead)
     }
 
     /// Action を1つ適用してフェーズを進める。
@@ -642,7 +613,7 @@ impl Game {
         if !hand.contains(&card) {
             return Err(Error::PlayerDoesNotHold { player: next, card });
         }
-        if !self.is_playable(card, &current_trick, bid.trump, hand) {
+        if !self.is_playable(card, &current_trick, hand) {
             return Err(Error::MustFollowSuit);
         }
         let pos = self.hands[next].iter().position(|c| *c == card).unwrap();
@@ -881,7 +852,7 @@ impl Game {
 mod tests {
     use super::*;
     use crate::bid::Trump;
-    use crate::card::Suit;
+    use crate::card::{Rank, Suit};
 
     #[test]
     fn abandon_from_bidding_finishes_with_zero_scores() {
@@ -923,6 +894,137 @@ mod tests {
         g.abandon().unwrap();
         let r = g.abandon();
         assert!(matches!(r, Err(Error::GameFinished)));
+    }
+
+    /// 裏J(切り札と同色他スートのJ)は must-follow 上は **表面スート扱い**。
+    /// trump=♦ / lead=♦ で ♥J(=裏J)は ♦ ではないので、♦ を持っているなら出せない。
+    #[test]
+    fn urajack_does_not_satisfy_trump_lead_for_must_follow() {
+        let g = Game::new(Rules::default(), 0);
+        let urajack = Card::new(Suit::Heart, Rank::Jack);
+        let trick = vec![PlayedCard {
+            player: 0,
+            card: Card::new(Suit::Diamond, Rank::Five),
+        }];
+        let hand = vec![Card::new(Suit::Diamond, Rank::Seven), urajack];
+        assert!(
+            !g.is_playable(urajack, &trick, &hand),
+            "urajack must not be playable when player has the lead suit"
+        );
+        assert!(g.is_playable(Card::new(Suit::Diamond, Rank::Seven), &trick, &hand));
+    }
+
+    /// 正J(切り札スートのJ)は当然 trump 自スート。lead が他スートなら、
+    /// 表面スートが一致しないので must-follow 違反として弾かれる。
+    #[test]
+    fn seijack_does_not_satisfy_offsuit_lead_for_must_follow() {
+        let g = Game::new(Rules::default(), 0);
+        let seijack = Card::new(Suit::Diamond, Rank::Jack);
+        let trick = vec![PlayedCard {
+            player: 0,
+            card: Card::new(Suit::Heart, Rank::Five),
+        }];
+        let hand = vec![Card::new(Suit::Heart, Rank::Three), seijack];
+        assert!(
+            !g.is_playable(seijack, &trick, &hand),
+            "seijack (♦) must not satisfy a ♥ lead"
+        );
+        assert!(g.is_playable(Card::new(Suit::Heart, Rank::Three), &trick, &hand));
+    }
+
+    /// 裏J/正J が **lead** したときも、follower は表面スートで follow 判定する。
+    /// trump=♦ で ♥J(urajack) lead → lead=♥。手札 ♥3 + ♦K のとき、
+    /// ♦K(=トランプ)は出せず、♥3 を出す義務がある。
+    #[test]
+    fn urajack_lead_must_be_followed_by_face_suit() {
+        let g = Game::new(Rules::default(), 0);
+        let trick = vec![PlayedCard {
+            player: 0,
+            card: Card::new(Suit::Heart, Rank::Jack),
+        }];
+        let hand = vec![
+            Card::new(Suit::Heart, Rank::Three),
+            Card::new(Suit::Diamond, Rank::King),
+        ];
+        assert!(
+            g.is_playable(Card::new(Suit::Heart, Rank::Three), &trick, &hand),
+            "♥3 must be playable as lead-suit follow"
+        );
+        assert!(
+            !g.is_playable(Card::new(Suit::Diamond, Rank::King), &trick, &hand),
+            "♦K must not be playable: hand has ♥3 (= lead suit)"
+        );
+    }
+
+    /// must-follow の不変条件を全コンビネーションで網羅する property テスト。
+    /// すべての (lead_card, lead-suit-matching card, off-suit card) について、
+    /// 手札に lead suit を持つなら off-suit は **必ず** illegal、lead suit は legal。
+    /// 裏J/正J が lead するケースも例外なく表面スート follow を要求する。
+    #[test]
+    fn must_follow_invariant_holds_exhaustively() {
+        let g = Game::new(Rules::default(), 0);
+        let deck = crate::deck::full_deck();
+        let mut checks = 0u32;
+        for &lead_card in &deck {
+            let current_trick = vec![PlayedCard {
+                player: 0,
+                card: lead_card,
+            }];
+            let lead = trick::lead_suit(&current_trick);
+            assert_eq!(
+                lead, lead_card.suit,
+                "lead_suit must always equal the lead card's face suit"
+            );
+            let lead_match_pool: Vec<Card> = deck
+                .iter()
+                .copied()
+                .filter(|c| c.suit == lead && *c != lead_card)
+                .collect();
+            let off_suit_pool: Vec<Card> = deck
+                .iter()
+                .copied()
+                .filter(|c| c.suit != lead && *c != lead_card)
+                .collect();
+            for &lead_match in &lead_match_pool {
+                for &off_suit in &off_suit_pool {
+                    let hand = vec![lead_match, off_suit];
+                    assert!(
+                        g.is_playable(lead_match, &current_trick, &hand),
+                        "lead_card={lead_card:?} lead={lead:?} hand={hand:?}: \
+                         lead-matching {lead_match:?} should be playable",
+                    );
+                    assert!(
+                        !g.is_playable(off_suit, &current_trick, &hand),
+                        "lead_card={lead_card:?} lead={lead:?} hand={hand:?}: \
+                         off-suit {off_suit:?} should be illegal because \
+                         hand contains lead-suit card {lead_match:?}",
+                    );
+                    checks += 1;
+                }
+            }
+        }
+        assert!(checks > 10_000, "too few combinations exercised: {checks}");
+    }
+
+    /// 裏Jは表面スートが lead と一致するなら逆に follow 義務の対象。
+    /// trump=♦ / lead=♥ / 手札に ♥J(=裏J) のみ → ♥J を出さなければならない。
+    #[test]
+    fn urajack_must_follow_when_face_suit_matches_lead() {
+        let g = Game::new(Rules::default(), 0);
+        let urajack = Card::new(Suit::Heart, Rank::Jack);
+        let trick = vec![PlayedCard {
+            player: 0,
+            card: Card::new(Suit::Heart, Rank::Five),
+        }];
+        let hand = vec![urajack, Card::new(Suit::Spade, Rank::Three)];
+        assert!(
+            g.is_playable(urajack, &trick, &hand),
+            "urajack is the only ♥ in hand and ♥ was led, so it must be playable"
+        );
+        assert!(
+            !g.is_playable(Card::new(Suit::Spade, Rank::Three), &trick, &hand),
+            "off-suit ♠ must be rejected when player has a ♥"
+        );
     }
 
     #[test]

@@ -45,16 +45,11 @@ pub fn is_yakufuda(card: Card, trump: Trump, rules: &Rules) -> bool {
     false
 }
 
-/// Lead suit considering seijack/urajack: when a special-J leads, the lead suit is the trump suit.
-pub fn lead_suit(played: &[PlayedCard], trump: Trump, rules: &Rules) -> Suit {
-    let first = played[0].card;
-    if rules.seijack_urajack
-        && (Some(first) == seijack(trump) || Some(first) == urajack(trump))
-        && let Some(s) = trump.as_suit()
-    {
-        return s;
-    }
-    first.suit
+/// リードスートは **常に lead カードの表面スート**。
+/// 裏J/正Jが lead してもその face suit (♥/♣など) を返す。
+/// must-follow は表面スート判定で統一される(切り札としての強度は `trump_strength` 側で別途管理)。
+pub fn lead_suit(played: &[PlayedCard]) -> Suit {
+    played[0].card.suit
 }
 
 /// Strength of a trump-acting card (higher wins). Mighty / yoromeki are handled separately.
@@ -75,7 +70,7 @@ fn trump_strength(card: Card, trump: Trump, rules: &Rules) -> Option<u32> {
 
 pub fn winner(played: &[PlayedCard], trump: Trump, trick_index: usize, rules: &Rules) -> usize {
     assert!(!played.is_empty(), "trick has no plays");
-    let lead = lead_suit(played, trump, rules);
+    let lead = lead_suit(played);
 
     let mighty_pos = played.iter().position(|p| p.card.is_mighty());
     let yoromeki_pos = if rules.yoromeki {
