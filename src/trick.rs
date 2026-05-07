@@ -27,11 +27,14 @@ pub fn is_trump_card(card: Card, trump: Trump) -> bool {
     }
 }
 
+/// 役札 (yakufuda) 判定。
+///
+/// yoromeki(♥Q)は **mighty と同 trick に居るときだけ役札的に振る舞う** 札なので
+/// 単体では役札ではない。本関数は単一カードのみを受け取るため yoromeki は含めない。
+/// 唯一の呼び出し元である `winner()` の same2 ブロックは mighty が trick に居れば
+/// その前段で mighty 勝ちを返してしまうため、ここで yoromeki を役札扱いする必要はない。
 pub fn is_yakufuda(card: Card, trump: Trump, rules: &Rules) -> bool {
     if card.is_mighty() {
-        return true;
-    }
-    if rules.yoromeki && card.is_yoromeki() {
         return true;
     }
     if rules.seijack_urajack {
@@ -236,6 +239,22 @@ mod tests {
             (4, Card::new(Suit::Diamond, Rank::King)),
         ]);
         assert_eq!(winner(&t, Trump::Suit(Suit::Club), 1, &r), 4);
+    }
+
+    /// ノートランプ・全員 lead suit・♥Q (yoromeki) は trick に居るが mighty は不在
+    /// → yoromeki は単体では役札にならず、same2 が普通に発動して ♥2 が勝つ。
+    /// (napo-online playtest 2026-05-08 の再現)
+    #[test]
+    fn same2_fires_in_no_trump_with_yoromeki_but_no_mighty() {
+        let r = Rules::default();
+        let t = trick(&[
+            (0, Card::new(Suit::Heart, Rank::King)),
+            (1, Card::new(Suit::Heart, Rank::Queen)), // yoromeki, ただし mighty 不在
+            (2, Card::new(Suit::Heart, Rank::Two)),
+            (3, Card::new(Suit::Heart, Rank::Jack)),
+            (4, Card::new(Suit::Heart, Rank::Ten)),
+        ]);
+        assert_eq!(winner(&t, Trump::NoTrump, 1, &r), 2);
     }
 
     #[test]
