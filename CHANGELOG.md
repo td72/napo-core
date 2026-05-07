@@ -5,7 +5,15 @@
 
 ## [Unreleased]
 
-(no changes since 0.2.0)
+### Fixed
+
+- ノートランプ + 全員 lead suit の trick に ♥Q (yoromeki) が混じると、
+  mighty が居なくても yoromeki が役札判定されて same2 が発動しないバグを修正。
+  yoromeki は mighty と同 trick に居るときだけ役札的に振る舞う札なので、
+  単一カードしか見ない `trick::is_yakufuda` からは外し、純粋に mighty / 正J / 裏J
+  のみが役札判定に残るようにした。
+  (`winner` の same2 ブロックは mighty が居るときには到達しないため、
+  yoromeki を役札扱いする経路は構造的に不要。)
 
 ## [0.2.0] - 2026-05-07
 
