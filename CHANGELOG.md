@@ -5,7 +5,23 @@
 
 ## [Unreleased]
 
-(no changes since 0.1.2)
+### Fixed
+
+- マスト・フォロー判定を **常に lead カードの表面スート** で行うよう統一(#1)。
+  従来は裏J/正Jを切り札スート扱いしていたため、
+  - lead = 通常のトランプ ♦ で ♥J(裏J) が follow できてしまう
+  - 裏J/正J が lead すると lead suit がトランプスートに補正される
+
+  という二重のバグが発生していた。修正後は:
+  - `Game::is_playable` は `card.suit == lead_card.suit` で判定
+  - `trick::lead_suit` は常に `played[0].card.suit` を返す
+
+  なお裏J/正Jの **勝敗強度** (`trump_strength`)は据え置きで、切り札最強2枚扱いは維持。
+
+### Changed (breaking)
+
+- `trick::lead_suit` のシグネチャを `(played, trump, rules)` →
+  `(played)` に簡素化(public API)。
 
 ## [0.1.2] - 2026-05-06
 
