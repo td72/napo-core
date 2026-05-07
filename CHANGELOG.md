@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+(no changes since 0.2.1)
+
+## [0.2.1] - 2026-05-08
+
 ### Fixed
 
 - ノートランプ + 全員 lead suit の trick に ♥Q (yoromeki) が混じると、
