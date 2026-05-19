@@ -5,7 +5,19 @@
 
 ## [Unreleased]
 
-(no changes since 0.2.1)
+(no changes since 0.3.0)
+
+## [0.3.0] - 2026-05-19
+
+### Added
+
+- `Game::skip_bidding(declarer, bid)` / `Match::skip_bidding(...)`: Bidding phase を
+  スキップして指定 declarer + bid で DeclareAdjutant phase に直接遷移する API。
+  チャット相談 → host が立ちを決める manual bidding モード(napo-online 側)向け。
+  バリデーション: 現 phase が Bidding、declarer < num_players、bid.tricks が
+  rules.min..=max 範囲。action_log には記録されないので replay 再現はできない
+  (Match 自体の serde snapshot で復元する想定)。
+- `Error::InvalidAction(String)`: skip_bidding 等の meta 操作の汎用エラー variant。
 
 ## [0.2.1] - 2026-05-08
 

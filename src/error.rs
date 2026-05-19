@@ -40,6 +40,10 @@ pub enum Error {
 
     #[error("current hand is not finished")]
     CurrentHandNotFinished,
+
+    /// 想定外の状態で呼ばれた meta 操作(skip_bidding 等)に使う汎用エラー。
+    #[error("invalid action: {0}")]
+    InvalidAction(String),
 }
 
 /// `napo_core` の標準 Result 型。

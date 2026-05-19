@@ -93,6 +93,12 @@ impl Match {
         self.current_hand.abandon()
     }
 
+    /// 現局の Bidding phase をスキップして declarer + bid を直接確定する
+    /// (`current_hand_mut().skip_bidding(...)` のショートカット)。manual bidding 向け。
+    pub fn skip_bidding(&mut self, declarer: usize, bid: crate::bid::Bid) -> Result<()> {
+        self.current_hand.skip_bidding(declarer, bid)
+    }
+
     /// 現在の局が完了していれば次の局を開始する。
     /// 累積スコアに加算し、完了局を保存し、配り直し seed と
     /// 最初のビッダー seat を進める。
@@ -156,6 +162,43 @@ mod tests {
             m.current_hand().phase(),
             crate::state::Phase::Bidding { .. }
         ));
+    }
+
+    #[test]
+    fn skip_bidding_transitions_to_declare_adjutant() {
+        let mut m = Match::new(Rules::default(), 1);
+        let bid = Bid::new(15, Trump::Suit(Suit::Spade));
+        m.skip_bidding(2, bid).unwrap();
+        match m.current_hand().phase() {
+            crate::state::Phase::DeclareAdjutant {
+                declarer,
+                bid: phase_bid,
+            } => {
+                assert_eq!(*declarer, 2);
+                assert_eq!(phase_bid.tricks, 15);
+            }
+            other => panic!("expected DeclareAdjutant, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn skip_bidding_rejects_when_not_in_bidding() {
+        let mut m = Match::new(Rules::default(), 1);
+        let bid = Bid::new(13, Trump::Suit(Suit::Spade));
+        m.skip_bidding(0, bid).unwrap();
+        // 2 回目は Bidding 抜けてるので reject
+        assert!(m.skip_bidding(0, bid).is_err());
+    }
+
+    #[test]
+    fn skip_bidding_rejects_out_of_range() {
+        let mut m = Match::new(Rules::default(), 1);
+        let too_low = Bid::new(12, Trump::Suit(Suit::Spade));
+        assert!(m.skip_bidding(0, too_low).is_err());
+        let too_high = Bid::new(21, Trump::Suit(Suit::Spade));
+        assert!(m.skip_bidding(0, too_high).is_err());
+        let bad_seat = Bid::new(13, Trump::Suit(Suit::Spade));
+        assert!(m.skip_bidding(5, bad_seat).is_err());
     }
 
     #[test]

@@ -267,6 +267,40 @@ impl Game {
         &self.rules
     }
 
+    /// Bidding phase を完全にスキップして、指定 declarer + bid で DeclareAdjutant phase に
+    /// 直接遷移する。manual bidding(チャット相談で host が立ちを決めるモード)向け。
+    ///
+    /// バリデーション:
+    /// - 現在 Phase::Bidding でなければ `Error::InvalidAction`(他の遷移を踏むことが期待)
+    /// - declarer >= num_players → `Error::InvalidAction`
+    /// - bid.tricks が rules.min_declared_tricks..=max_declared_tricks の外 → `Error::InvalidAction`
+    ///
+    /// 注: action_log には記録されない。`Game::replay` 経由の再現はできず、Match 自体を
+    /// serde で snapshot した状態を保存して復元する想定。
+    pub fn skip_bidding(&mut self, declarer: usize, bid: crate::bid::Bid) -> Result<()> {
+        if !matches!(self.phase, Phase::Bidding { .. }) {
+            return Err(Error::InvalidAction(
+                "skip_bidding requires current phase to be Bidding".into(),
+            ));
+        }
+        if declarer >= self.rules.num_players {
+            return Err(Error::InvalidAction(format!(
+                "declarer {} out of range (num_players={})",
+                declarer, self.rules.num_players
+            )));
+        }
+        let min = self.rules.min_declared_tricks;
+        let max = self.rules.max_declared_tricks;
+        if bid.tricks < min || bid.tricks > max {
+            return Err(Error::InvalidAction(format!(
+                "bid.tricks {} out of range ({min}..={max})",
+                bid.tricks
+            )));
+        }
+        self.phase = Phase::DeclareAdjutant { declarer, bid };
+        Ok(())
+    }
+
     /// 現在のフェーズ（ビッド中・プレイ中・終了済み 等）。
     pub fn phase(&self) -> &Phase {
         &self.phase
